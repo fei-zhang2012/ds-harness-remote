@@ -113,6 +113,13 @@ describe('LAN listener integration', () => {
     await expect(f.captured[0]!.send(createRpcRequest('harness.transport.describe', {}, 'after-stop'))).rejects.toThrow()
   })
 
+  it('rejects a previously trusted peer when local authorization is removed', async () => {
+    const f = await fixture(false)
+    await f.trustClient()
+    await expect(f.transport().connect()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
+    expect(f.captured).toHaveLength(0)
+  })
+
   it('refuses legacy PIN pairing before sending a proof', async () => {
     const f = await fixture()
     expect(() => f.transport({ pin: '123456' })).toThrow('LAN PIN pairing is disabled')
