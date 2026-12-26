@@ -1,0 +1,44 @@
+{
+  "version": "0.6.13",
+  "author": "liguobao <lgb835485368@gmail.com>",
+  "license": "MIT",
+  "homepage": "https://github.com/liguobao/ds-harness-remote#readme",
+  "bugs": {
+    "url": "https://github.com/liguobao/ds-harness-remote/issues"
+  },
+  "name": "ds-harness-remote-tui",
+  "description": "Remote Host integration for DeepSeek Harness TUI.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liguobao/ds-harness-remote.git",
+    "directory": "packages/tui"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "ds-harness-remote": "workspace:0.6.13"
+  }
+}

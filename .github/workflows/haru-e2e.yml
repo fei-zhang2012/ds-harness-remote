@@ -1,0 +1,137 @@
+name: Haru Android E2E
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Android E2E runner (auto selects a ready runner)
+        type: choice
+        default: auto
+        options:
+          - auto
+          - haru-harmony
+          - ds-harness-wsl
+      android_target:
+        description: Android client (checkout uses a disposable emulator, physical requires an installed APK)
+        type: choice
+        default: checkout
+        options:
+          - checkout
+          - physical
+          - auto
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    if: >-
+      github.repository == 'liguobao/ds-harness-remote' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    permissions:
+      actions: read
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/artifacts" \
+            -f "name=haru-required-$CI_SHA" --jq '.total_count')
+          if [[ "$count" -gt 0 ]]; then
+            echo "sha=$CI_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+  check-runner-hours:
+    needs: select
+    if: needs.select.outputs.sha != ''
+    uses: ./.github/workflows/harmony-runner-window.yml
+
+  android:
+    needs: [select, check-runner-hours]
+    if: needs.check-runner-hours.outputs.available == 'true'
+    env:
+      HARU_TARGET_SHA: ${{ needs.select.outputs.sha }}
+      HARU_ANDROID_TARGET: ${{ inputs.android_target || 'checkout' }}
+    runs-on:
+      - self-hosted
+      - linux
+      - x64
+      - ${{ inputs.runner == 'haru-harmony' && 'haru-harmony' || inputs.runner == 'ds-harness-wsl' && 'ds-harness-wsl' || 'dsh-e2e' }}
+    timeout-minutes: 105
+    steps:
+      - name: Initialize failure report
+        shell: bash
+        run: |
+          dir=$(mktemp -d "$RUNNER_TEMP/haru-report.XXXXXXXX")
+          echo "HARU_REPORT=$dir/haru-e2e.md" >> "$GITHUB_ENV"
+          echo "Haru E2E stopped during repository checkout." > "$dir/haru-e2e.md"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.select.outputs.sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: packages/tui/package.json
+
+      - name: Run dsh-e2e locally
+        shell: bash
+        run: |
+          set -eo pipefail
+          preflight() { printf 'Haru E2E preflight: %s\n' "$1" > "$HARU_REPORT"; }
+          preflight "Checking checkout against the selected commit"
+          [[ "$(git rev-parse HEAD)" == "$HARU_TARGET_SHA" ]]
+          preflight "Locating Codex on the runner"
+          # The runner service doesn't source interactive shell profiles. Keep
+          # setup-node and action-setup ahead of any user-installed binaries.
+          export PATH="$PATH:$HOME/.local/bin:${CODEX_HOME:-$HOME/.codex}/bin"
+          nvm_script="${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+          if ! command -v codex >/dev/null && [[ -r "$nvm_script" ]]; then
+            if node_bin=$( (source "$nvm_script" && nvm which default) 2>/dev/null ) && [[ "$node_bin" == /* ]]; then
+              export PATH="$PATH:$(dirname "$node_bin")"
+            fi
+          fi
+          if ! codex --version >/dev/null 2>&1; then
+            preflight "Codex CLI missing or unusable for the runner service account"
+            exit 1
+          fi
+          if [[ ! -r "${CODEX_HOME:-$HOME/.codex}/skills/dsh-e2e/SKILL.md" ]]; then
+            preflight "Missing dsh-e2e skill for the runner service account"
+            exit 1
+          fi
+          if ! adb version >/dev/null 2>&1; then
+            preflight "ADB missing or unusable for the runner service account"
+            exit 1
+          fi
+          preflight "Starting report monitor"
+          python3 -B .github/scripts/haru_e2e.py
+
+      - name: Summarize acceptance
+        if: always() && env.HARU_REPORT != ''
+        run: cat "$HARU_REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload sanitized failure report
+        if: (failure() || cancelled()) && env.HARU_REPORT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: haru-e2e-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.HARU_REPORT }}
+          if-no-files-found: error
