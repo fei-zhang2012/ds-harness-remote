@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { NoiseIkSession } from '@ds-harness-remote/crypto'
 import WebSocket from 'ws'
 import { createControlFrame, createRpcRequest, decodeMessage, encodeMessage, type RemoteMessage } from '@ds-harness-remote/protocol'
 import { ClientSecureTransport } from '../src/client-secure-transport.js'
@@ -147,6 +148,20 @@ describe('LAN listener integration', () => {
     cleanup.push(() => secure.close())
     await secure.connect()
     expect(f.hosts.trustedPeer(f.client.deviceId)).toMatchObject({ publicKey: f.client.publicKey })
+  })
+
+  it('destroys an incomplete Noise session when the transport closes', async () => {
+    const destroy = vi.spyOn(NoiseIkSession.prototype, 'destroy')
+    try {
+      const f = await fixture()
+      const transport = f.transport()
+      await transport.connect()
+      await transport.close()
+      await vi.waitFor(() => expect(destroy).toHaveBeenCalled(), { timeout: 2_000 })
+      expect(f.hosts.trustedPeer(f.client.deviceId)).toBeUndefined()
+    } finally {
+      destroy.mockRestore()
+    }
   })
 
   it('does not trust an authorized public key without its private key', async () => {

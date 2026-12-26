@@ -201,7 +201,12 @@ export class LanListener {
     if (channel !== undefined) {
       session.channel = undefined
       channel.teardown()
+    } else {
+      // A socket can close after a Noise session is allocated but before a
+      // channel takes ownership, including during an async trust write.
+      session.noise?.destroy()
     }
+    session.noise = undefined
   }
 
   private onMessage(socket: WebSocket, session: LanSession, data: Buffer | string): void {

@@ -133195,7 +133195,10 @@ var LanListener = class {
     if (channel !== void 0) {
       session2.channel = void 0;
       channel.teardown();
+    } else {
+      session2.noise?.destroy();
     }
+    session2.noise = void 0;
   }
   onMessage(socket, session2, data2) {
     session2.lastReceivedAt = Date.now();
