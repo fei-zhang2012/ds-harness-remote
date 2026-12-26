@@ -4,7 +4,7 @@
 
 ## 当前安全边界
 
-Host 可选择绑定 loopback、RFC1918、100.64/10、IPv6 ULA 或链路本地地址；这些地址范围**不等于 Tailscale 身份验证**。使用 Tailscale 时应明确绑定其本机接口，并配置 tailnet ACL 和本机防火墙。网络地址白名单不能取代设备身份验证。
+Host 默认绑定 IPv4 loopback；显式启用远程监听时仅允许绑定 100.64/10 地址。该范围并非 Tailscale 独占，**不等于 Tailscale 身份验证**：应核验所填地址确实属于本机 Tailscale 接口，并配置 tailnet ACL 与本机防火墙。客户端拨号支持受限的私网与 IPv6 地址；网络地址白名单不能取代设备身份验证。
 
 客户端与主机采用原项目 Noise IK 通道。Host 要求客户端设备 ID 与完整公钥匹配本机 `authorizedClient` 配置；尚未登记的客户端只有在通过 Noise 握手后才写入本机信任库。信任库中已有的同 ID 不同公钥不会被覆盖；移除配置可拒绝后续连接。客户端使用带外核验的 Host 设备 ID 与**完整公钥**固定身份，指纹不是公钥，不能互换。通道元数据不受 Noise 保护；Tailscale 负责网络层保护。
 

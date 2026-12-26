@@ -89,6 +89,9 @@ export const ALLOWED_PLUGIN_LISTEN_FILES = new Map([
   ['packages/plugin/src/loopback-preview.ts', 'Desktop Client 127.0.0.1 loopback.ports preview'],
   ['packages/plugin/src/lan-upload.ts', 'Host RFC1918 LAN upload ephemeral listener'],
   ['packages/plugin/src/dsh-web-lan.ts', 'Host LAN/loopback/on-link IPv6 DSH Web listener'],
+  // Fork-specific persistent listener: bound and authorization invariants are
+  // enforced at runtime and covered by packages/plugin/tests/lan-listener.test.ts.
+  ['packages/plugin/src/lan-listener.ts', 'opt-in loopback/Tailscale-range authenticated LAN listener'],
   // Ephemeral local probes (no inbound public listener)
   ['packages/plugin/src/acp/adapters/opencode-native-api.ts', 'OpenCode 127.0.0.1 ephemeral port probe'],
   ['packages/plugin/src/werift-rtc.ts', 'WebRTC UDP outbound route IPv4 probe (no inbound bind)'],

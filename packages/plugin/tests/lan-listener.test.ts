@@ -262,7 +262,7 @@ describe('LAN addresses', () => {
   it('defaults listening to loopback and refuses hostnames and wildcard addresses', () => {
     expect(resolveLanListenAddress(undefined)).toBe('127.0.0.1')
     expect(resolveLanListenAddress('100.64.1.2')).toBe('100.64.1.2')
-    for (const address of ['localhost', '0.0.0.0', '::', 'example.com', '8.8.8.8']) {
+    for (const address of ['localhost', '0.0.0.0', '::', 'example.com', '8.8.8.8', '192.168.1.2', '10.0.0.2', 'fd00::1', '100.128.0.1']) {
       expect(() => resolveLanListenAddress(address)).toThrow()
     }
   })

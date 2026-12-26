@@ -60,8 +60,11 @@ export function normalizeLanDialHost(value: string): string {
 export function resolveLanListenAddress(configured: string | undefined): string {
   if (configured !== undefined && configured.trim() !== '') {
     const host = configured.trim()
-    if (isIP(host) === 0 || !isLanOnlyAddress(host)) {
-      throw new Error(`LAN-only listen address "${host}" is not a private or Tailscale address; refusing to listen.`)
+    // A private or CGNAT address alone does not authenticate a Tailscale
+    // interface. Non-loopback binding must also be protected by interface
+    // selection, tailnet policy, and a host firewall at deployment time.
+    if (isIP(host) !== 4 || !(host.startsWith('127.') || (host.startsWith('100.') && ipv4InLanRange(host)))) {
+      throw new Error(`LAN-only listen address "${host}" must be a loopback or Tailscale-range IPv4 literal; refusing to listen.`)
     }
     return host
   }
