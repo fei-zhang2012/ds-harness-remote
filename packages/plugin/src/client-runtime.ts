@@ -582,7 +582,8 @@ export class ClientModeRuntime {
     // A previously authorized Client should make the local Host controllable
     // on startup as well. Do not register an anonymous Client just to probe:
     // only persisted Client credentials opt into this default.
-    if (this.config.hostControl?.enabled !== false
+    if (this.config.lanOnly?.enabled !== true
+      && this.config.hostControl?.enabled !== false
       && this.host !== undefined
       && this.server.hasStoredAuthorization !== undefined) {
       try {

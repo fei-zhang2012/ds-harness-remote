@@ -1,11 +1,11 @@
+import { isIP } from 'node:net'
 import { AdaptiveTransport } from '@ds-harness-remote/webrtc'
 import { toBase64Url } from '@ds-harness-remote/protocol/base64url'
 import type { LanOnlyConfig } from './config.js'
 import type { HostIdentity, IdentityStore, TrustedPeer } from './identity-store.js'
 import type { SafeLogger } from './logging.js'
 import { ClientModeError, shortId } from './client-runtime-contract.js'
-import { normalizeLanDialHost } from './lan-address.js'
-import { lanPairingProof } from './lan-pairing.js'
+import { isLanOnlyAddress, normalizeLanDialHost } from './lan-address.js'
 
 /** Default LAN-only listener port when the Host config does not pin one. */
 export const LAN_DEFAULT_PORT = 8790
@@ -26,6 +26,8 @@ export function lanGatewayBaseUrl(config: LanOnlyConfig): string {
       ? ipv6[0].slice(1, -1)
       : ipv6[0]
     if (ipv6[1] !== undefined) port = Number(ipv6[1])
+  } else if (isIP(withoutPath) === 6) {
+    host = withoutPath
   } else {
     const parts = withoutPath.split(':')
     if (parts.length > 1 && parts[1] !== '') {
@@ -34,10 +36,15 @@ export function lanGatewayBaseUrl(config: LanOnlyConfig): string {
     }
   }
   host = normalizeLanDialHost(host)
+  // Do not resolve names: DNS can resolve or rebind to public addresses.
+  // Literal addresses make the destination check independent of DNS state.
+  if (isIP(host) === 0 || !isLanOnlyAddress(host)) {
+    throw new ClientModeError('LAN_ADDRESS_REQUIRED', 'The LAN Host must be a private, Tailscale, or loopback IP literal.')
+  }
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new ClientModeError('LAN_ADDRESS_REQUIRED', 'The LAN Host port is invalid.')
   }
-  return `http://${host}:${port}`
+  return `http://${isIP(host) === 6 ? `[${host}]` : host}:${port}`
 }
 
 /**
@@ -91,9 +98,8 @@ export function createLanAdaptiveTransport(options: {
     capabilities: ['transport.relay', 'harness.api.v1'],
     preferredTransports: ['relay'],
     deviceId: identity.deviceId,
-    // The client identity key and optional pairing proof ride in the hello
-    // accessToken field, which the wire schema carries as an opaque string
-    // (connect.request frames are schema-stripped and cannot carry extras).
+    // Carry only the public identity in the opaque hello field. First-time
+    // authorization must be provisioned out of band, never via a static PIN.
     accessToken: lanAccessToken(identity, config.pairingPin),
     targetDeviceId: target.deviceId,
     forceRelay: true,
@@ -106,10 +112,10 @@ const LAN_ACCESS_TOKEN_PREFIX = 'lan1.'
 
 /** Client identity + optional pairing proof, encoded for the hello accessToken field. */
 export function lanAccessToken(identity: HostIdentity, pairingPin?: string): string {
+  if (pairingPin !== undefined) throw new Error('LAN PIN pairing is disabled; provision peer identities locally.')
   const body = JSON.stringify({
     v: 1,
     clientIdentityKey: identity.publicKey,
-    ...(pairingPin === undefined ? {} : { pairingProof: lanPairingProof(pairingPin, identity.deviceId, identity.publicKey) }),
   })
   return LAN_ACCESS_TOKEN_PREFIX + toBase64Url(new TextEncoder().encode(body))
 }

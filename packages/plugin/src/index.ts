@@ -307,6 +307,7 @@ async function activate(
     return
   }
 
+  const initialLanSettings = JSON.stringify(config.lanOnly ?? null)
   // Startup and daily npm dist-tags lookup backing the client update notice.
   // Lives for the whole activation so Server switches keep its snapshot.
   const updateChecker = new PluginUpdateChecker(logger)
@@ -539,7 +540,7 @@ async function activate(
       let nextClientRuntime: ClientModeRuntime | undefined
       const lanOnlyEnabled = nextConfig.lanOnly?.enabled === true
       if ((nextConfig.serverUrl !== undefined || lanOnlyEnabled) && connection !== undefined) {
-        const clientIdentityOrigin = nextConfig.serverUrl ?? 'http://dsh-remote.lan'
+        const clientIdentityOrigin = nextConfig.serverUrl ?? 'http://localhost'
         const clientIdentities = new IdentityStore({
           directory: serverStorageDirectory(defaultIdentityDirectory, clientIdentityOrigin, 'client'),
           role: 'client',
@@ -650,7 +651,8 @@ async function activate(
         if (clientRuntime !== undefined) {
           clientServiceProvided = syncOptionalService('dsHarnessRemoteClient', clientRuntime, clientServiceProvided)
         }
-        if (connection !== undefined) updateChecker.start()
+        updateChecker.stop()
+        if (connection !== undefined && next.lanOnly?.enabled !== true) updateChecker.start()
         return { client: clientRuntime, host: runtime }
       }
       replacement = operation()
@@ -723,6 +725,15 @@ async function activate(
         current = resolveConfig(settingsBinding?.get() ?? readConfig())
       } catch {
         runtime?.setRemoteRpcAllowlist?.([], [], false)
+        if (config.lanOnly?.enabled === true) void runtime?.close().catch(() => undefined)
+        return
+      }
+      if (JSON.stringify(current.lanOnly ?? null) !== initialLanSettings) {
+        // Do not leave the old authorization active after a configuration change.
+        // A plugin restart is required to activate the new LAN configuration.
+        void runtime?.close().catch(() => undefined)
+        void clientRuntime?.close().catch(() => undefined)
+        logger.warn('LAN settings changed; Remote stopped until plugin restart')
         return
       }
       liveHostControlEnabled = current.hostControl?.enabled !== false
@@ -767,7 +778,7 @@ async function activate(
         await startup
         // Only the browser/Desktop connection surfaces the update notice, so a
         // Host composition without it skips the registry calls.
-        if (connection !== undefined) updateChecker.start()
+        if (connection !== undefined && config.lanOnly?.enabled !== true) updateChecker.start()
       } catch (error) {
         clientActive = false
         logger.error('Remote plugin startup failed', safeStartupError(error))

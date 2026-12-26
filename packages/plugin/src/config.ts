@@ -94,6 +94,8 @@ export interface Config {
     hostPublicKey?: string
     /** Both: out-of-band pairing PIN; authorizes a one-time local trustPeer. */
     pairingPin?: string
+    /** Host-local, out-of-band provisioned Client identity. */
+    authorizedClient?: { deviceId: string; publicKey: string }
   }
 }
 
@@ -106,6 +108,7 @@ export interface LanOnlyConfig {
   hostDeviceId?: string
   hostPublicKey?: string
   pairingPin?: string
+  authorizedClient?: { deviceId: string; publicKey: string }
 }
 
 export interface ResolvedCodexConfig {
@@ -229,6 +232,7 @@ export const entryConfigSchema: s<Config> = s.object({
     hostDeviceId: s.string(),
     hostPublicKey: s.string(),
     pairingPin: s.string(),
+    authorizedClient: s.object({ deviceId: s.string(), publicKey: s.string() }),
   }),
 })
 
@@ -297,11 +301,21 @@ const configSchema = z.object({
     hostDeviceId: z.string().trim().min(1).max(128).optional(),
     hostPublicKey: z.string().trim().min(1).max(4096).optional(),
     pairingPin: z.string().trim().min(6).max(64).optional(),
+    authorizedClient: z.preprocess(value => {
+      if (typeof value === 'object' && value !== null && Object.keys(value).length === 0) return undefined
+      return value
+    }, z.object({
+      deviceId: z.string().uuid(),
+      publicKey: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u),
+    }).strict().optional()),
   }).strict().optional(),
 }).strict()
 
 export function resolveConfig(input: ConfigInput = {}, env: NodeJS.ProcessEnv = process.env): ResolvedConfig {
   const parsed = configSchema.parse(input)
+  if (parsed.lanOnly?.enabled === true && parsed.lanOnly.pairingPin !== undefined) {
+    throw new TypeError('LAN PIN pairing is disabled; provision peer identities locally.')
+  }
   const configuredCursorBackend = parsed.acp?.backends?.find(item => item.id === 'cursor')
   const legacyCursorEnabled = parsed.acp?.backend === 'cursor' ? parsed.acp.enabled : undefined
   const cursorEnabled = configuredCursorBackend?.enabled
@@ -331,6 +345,7 @@ export function resolveConfig(input: ConfigInput = {}, env: NodeJS.ProcessEnv = 
         ...(parsed.lanOnly.hostDeviceId === undefined ? {} : { hostDeviceId: parsed.lanOnly.hostDeviceId }),
         ...(parsed.lanOnly.hostPublicKey === undefined ? {} : { hostPublicKey: parsed.lanOnly.hostPublicKey }),
         ...(parsed.lanOnly.pairingPin === undefined ? {} : { pairingPin: parsed.lanOnly.pairingPin }),
+        ...(parsed.lanOnly.authorizedClient === undefined ? {} : { authorizedClient: parsed.lanOnly.authorizedClient }),
       }
     : undefined
   if (lanOnly !== undefined && serverUrl !== undefined) {

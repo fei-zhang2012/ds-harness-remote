@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { entryConfigSchema, normalizeServerUrl, resolveConfig } from '../src/config.js'
 
 describe('plugin config', () => {
+  it('fails closed on legacy LAN PIN and conflicting server configuration', () => {
+    expect(() => resolveConfig({ lanOnly: { enabled: true, pairingPin: '123456' } }, {})).toThrow(/PIN pairing is disabled/)
+    expect(() => resolveConfig({ lanOnly: { enabled: true }, serverUrl: 'https://example.com' }, {})).toThrow(/mutually exclusive/)
+    expect(() => resolveConfig({ lanOnly: { enabled: true } }, { DSH_REMOTE_SERVER: 'https://example.com' })).toThrow(/mutually exclusive/)
+  })
   it('applies safe defaults', () => {
     expect(resolveConfig({}, {})).toMatchObject({
       enabled: true,

@@ -8,7 +8,7 @@ import type { ConnectionController } from '../src/connection-controller.js'
 import { IdentityStore } from '../src/identity-store.js'
 import { isLanOnlyAddress, normalizeLanDialHost } from '../src/lan-address.js'
 import { LanListener, type LanPeerChannel } from '../src/lan-listener.js'
-import { createLanAdaptiveTransport } from '../src/lan-client.js'
+import { createLanAdaptiveTransport, lanGatewayBaseUrl } from '../src/lan-client.js'
 import { SafeLogger } from '../src/logging.js'
 
 const cleanup: Array<() => Promise<void>> = []
@@ -16,7 +16,7 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function fixture() {
+async function fixture(authorized = true) {
   const dir = await mkdtemp(join(tmpdir(), 'lan-listener-test-'))
   cleanup.push(() => rm(dir, { recursive: true, force: true }))
   const hosts = new IdentityStore({ directory: join(dir, 'host'), role: 'host' })
@@ -26,7 +26,7 @@ async function fixture() {
   const hostPeer = await clients.trustPeer({ deviceId: host.deviceId, name: host.name, platform: 'lan', publicKey: host.publicKey, membershipId: 'lan-only' })
   const captured: LanPeerChannel[] = []
   const logger = new SafeLogger({ debug() {}, info() {}, warn() {}, error() {} })
-  const listener = new LanListener({ config: { enabled: true, listenAddress: '127.0.0.1', port: 0, pairingPin: '123456' }, identity: host, identities: hosts, connections: { accept: async (channel: LanPeerChannel) => { captured.push(channel) } } as unknown as ConnectionController, logger })
+  const listener = new LanListener({ config: { enabled: true, listenAddress: '127.0.0.1', port: 0, ...(authorized ? { authorizedClient: { deviceId: client.deviceId, publicKey: client.publicKey } } : {}) }, identity: host, identities: hosts, connections: { accept: async (channel: LanPeerChannel) => { captured.push(channel) } } as unknown as ConnectionController, logger })
   const address = await listener.start()
   cleanup.push(() => listener.stop())
   function transport(options: { target?: string; pin?: string } = {}) {
@@ -71,23 +71,40 @@ describe('LAN listener integration', () => {
     expect(await clientReceived).toEqual(response)
   })
 
-  it('pairs an unknown client with the correct proof', async () => {
+  it('persists an explicitly authorized client only after Noise authentication', async () => {
     const f = await fixture()
-    const transport = f.transport({ pin: '123456' })
+    const transport = f.transport()
     await transport.connect()
+    expect(f.hosts.trustedPeer(f.client.deviceId)).toBeUndefined()
     const secure = new ClientSecureTransport(transport, f.client, f.hostPeer)
     cleanup.push(() => secure.close())
     await secure.connect()
-    expect(f.hosts.trustedPeer(f.client.deviceId)).toMatchObject({ publicKey: f.client.publicKey, membershipId: 'lan-only' })
-    expect(f.captured).toHaveLength(1)
+    expect(f.hosts.trustedPeer(f.client.deviceId)).toMatchObject({ publicKey: f.client.publicKey })
   })
 
-  it('rejects an incorrect pairing proof', async () => {
+  it('does not trust an authorized public key without its private key', async () => {
     const f = await fixture()
-    const transport = f.transport({ pin: 'wrong-pin' })
-    await expect(transport.connect()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
+    const transport = f.transport()
+    await transport.connect()
+    const forged = { ...f.client, privateKey: f.host.privateKey }
+    const secure = new ClientSecureTransport(transport, forged, f.hostPeer)
+    cleanup.push(() => secure.close())
+    await expect(secure.connect()).rejects.toThrow()
     expect(f.hosts.trustedPeer(f.client.deviceId)).toBeUndefined()
     expect(f.captured).toHaveLength(0)
+  })
+
+  it('rejects unknown clients without persisting trust', async () => {
+    const f = await fixture(false)
+    await expect(f.transport().connect()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
+    expect(f.hosts.trustedPeer(f.client.deviceId)).toBeUndefined()
+    expect(f.captured).toHaveLength(0)
+  })
+
+  it('refuses legacy PIN pairing before sending a proof', async () => {
+    const f = await fixture()
+    expect(() => f.transport({ pin: '123456' })).toThrow('LAN PIN pairing is disabled')
+    expect(f.hosts.trustedPeer(f.client.deviceId)).toBeUndefined()
   })
 
   it('rejects a changed public key for a known client', async () => {
@@ -105,10 +122,17 @@ describe('LAN listener integration', () => {
 })
 
 describe('LAN addresses', () => {
-  it.each(['192.168.1.1', '10.0.0.1', '100.64.0.1', '127.0.0.1', '::1', 'fd00::1'])('accepts %s', address => {
+  it.each(['8.8.8.8', 'example.com', 'localhost', '100.128.0.1', '2001:4860:4860::8888'])('rejects non-LAN dial target %s', hostAddress => {
+    expect(() => lanGatewayBaseUrl({ enabled: true, hostAddress })).toThrow(/IP literal/)
+  })
+  it('formats IPv6 dial URLs with brackets', () => {
+    expect(lanGatewayBaseUrl({ enabled: true, hostAddress: '[fd00::1]:8791' })).toBe('http://[fd00::1]:8791')
+    expect(lanGatewayBaseUrl({ enabled: true, hostAddress: 'fd00::1' })).toBe('http://[fd00::1]:8790')
+  })
+  it.each(['192.168.1.1', '10.0.0.1', '100.64.0.1', '127.0.0.1', '::1', 'fd00::1', 'fc12::1', 'febf::1'])('accepts %s', address => {
     expect(isLanOnlyAddress(address)).toBe(true)
   })
-  it.each(['8.8.8.8', '2001:4860:4860::8888'])('rejects %s', address => {
+  it.each(['8.8.8.8', '2001:4860:4860::8888', 'fec0::1', '100.128.0.1'])('rejects %s', address => {
     expect(isLanOnlyAddress(address)).toBe(false)
   })
   it.each([
@@ -116,6 +140,8 @@ describe('LAN addresses', () => {
     ['LOCALHOST:1234', 'localhost'],
     ['ws://[fd00::1]:1234/ws', 'fd00::1'],
     ['[::1]', '::1'],
+    ['::1', '::1'],
+    ['::ffff:100.64.1.1', '::ffff:100.64.1.1'],
   ])('normalizes %s', (input, expected) => {
     expect(normalizeLanDialHost(input)).toBe(expected)
   })

@@ -6,6 +6,8 @@
       inject:
         - webServer
       config:
-        enabled: true
+        enabled: false
         role: host
-        serverUrl: https://dsh.r2049.cn
+        lanOnly:
+          enabled: true
+          listenAddress: 127.0.0.1

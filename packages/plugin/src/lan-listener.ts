@@ -31,7 +31,6 @@ import type { SafeLogger } from './logging.js'
 import { shortId } from './client-runtime-contract.js'
 import { uuidV7 } from './ids.js'
 import { isLanOnlyAddress, normalizeLanDialHost, resolveLanListenAddress } from './lan-address.js'
-import { verifyLanPairingProof } from './lan-pairing.js'
 
 /**
  * LAN-only Host listener.
@@ -40,14 +39,13 @@ import { verifyLanPairingProof } from './lan-pairing.js'
  * the same `/ws/v1/connect` control frames as the Server gateway so the Client
  * side reuses `AdaptiveTransport` in forced-Relay mode, but terminates Noise
  * locally, assigns connection ids locally, and authorizes peers against the
- * Host's own trusted-peer store (plus an optional out-of-band pairing PIN).
+ * Host's own trusted-peer store, provisioned locally out of band.
  *
  * Security invariants (see repo AGENTS.md):
  * - Binds only to loopback / RFC1918 / Tailscale 100.64/10 addresses.
  * - Drops sockets whose remote address is not a LAN-only address.
  * - Noise IK with prologue binding connectionId + both device ids; unknown
- *   peers are rejected unless they present a valid pairing PIN proof, and the
- *   PIN authorizes exactly one local `trustPeer`.
+ *   peers are rejected unless their exact identity was trusted locally.
  */
 export interface LanListenerOptions {
   config: LanOnlyConfig
@@ -262,7 +260,10 @@ export class LanListener {
       // handshake; LAN-only always stays on the control socket.
       if (type === 'transport.selected') return
       if (type !== 'secure.handshake') throw new Error(`expected secure.handshake, got ${type}`)
-      this.handleHandshake(socket, session, secureHandshakePayloadSchema.parse(payload))
+      session.state = 'authorizing'
+      void this.handleHandshake(socket, session, secureHandshakePayloadSchema.parse(payload)).catch(() => {
+        socket.close(1008, 'secure handshake rejected')
+      })
       return
     }
     if (session.state === 'established') {
@@ -313,6 +314,12 @@ export class LanListener {
       throw error
     }
     if (socket.readyState !== socket.OPEN) return
+    const authorized = this.options.config.authorizedClient
+    if (authorized === undefined || authorized.deviceId !== clientDeviceId || authorized.publicKey !== clientIdentityKey) {
+      const error = new Error('peer is not explicitly authorized by LAN configuration') as Error & { code?: string }
+      error.code = 'AUTH_REQUIRED'
+      throw error
+    }
     const known = this.options.identities.trustedPeer(clientDeviceId)
     if (known !== undefined) {
       if (known.publicKey !== clientIdentityKey) {
@@ -320,25 +327,6 @@ export class LanListener {
         error.code = 'PEER_IDENTITY_MISMATCH'
         throw error
       }
-    } else {
-      const pin = this.options.config.pairingPin
-      if (pin === undefined || session.pairingProof === undefined
-        || !verifyLanPairingProof(pin, clientDeviceId, clientIdentityKey, session.pairingProof)) {
-        const error = new Error('peer is not trusted and no valid pairing proof was presented') as Error & { code?: string }
-        error.code = 'AUTH_REQUIRED'
-        throw error
-      }
-      await this.options.identities.trustPeer({
-        deviceId: clientDeviceId,
-        name: `lan-peer-${shortId(clientDeviceId)}`,
-        platform: 'lan',
-        publicKey: clientIdentityKey,
-        membershipId: 'lan-only',
-      })
-      this.options.logger.info('lan peer trusted via pairing PIN', {
-        peerDeviceId: shortId(clientDeviceId),
-        remote: session.remote,
-      })
     }
     const connectionId = uuidV7()
     session.connectionId = connectionId
@@ -353,7 +341,7 @@ export class LanListener {
     this.send(socket, 'connect.accepted', { connectionId, parallelConnections: false })
   }
 
-  private handleHandshake(socket: WebSocket, session: LanSession, payload: z.infer<typeof secureHandshakePayloadSchema>): void {
+  private async handleHandshake(socket: WebSocket, session: LanSession, payload: z.infer<typeof secureHandshakePayloadSchema>): Promise<void> {
     const noise = session.noise
     const connectionId = session.connectionId
     const clientDeviceId = session.clientDeviceId
@@ -364,13 +352,21 @@ export class LanListener {
     if (payload.step !== 1) throw new Error(`unexpected handshake step ${payload.step}`)
     noise.readHandshake(fromBase64Url(payload.data))
     const response = noise.writeHandshake()
+    if (!noise.complete) throw new Error('Noise handshake did not complete')
+    const peerKey = session.peerIdentityKey!
+    if (socket.readyState !== socket.OPEN || this.stopped) throw new Error('connection closed')
+    const existing = this.options.identities.trustedPeer(clientDeviceId)
+    if (existing !== undefined && existing.publicKey !== peerKey) throw new Error('peer identity key changed')
+    if (existing === undefined) {
+      await this.options.identities.trustPeer({ deviceId: clientDeviceId, name: `lan-peer-${shortId(clientDeviceId)}`, platform: 'lan', publicKey: peerKey, membershipId: 'lan-only' })
+    }
+    if (socket.readyState !== socket.OPEN || this.stopped) throw new Error('connection closed')
     this.send(socket, 'secure.handshake', {
       connectionId,
       targetDeviceId: clientDeviceId,
       step: 2,
       data: Buffer.from(response).toString('base64url'),
     })
-    if (!noise.complete) throw new Error('Noise handshake did not complete')
     const channel = new LanPeerChannel({
       connectionId,
       membershipId: 'lan-only',
@@ -393,7 +389,7 @@ interface LanSession {
   remote: string
   lastReceivedAt: number
   lastPingSentAt: number
-  state: 'await-hello' | 'await-connect' | 'await-handshake' | 'established'
+  state: 'await-hello' | 'await-connect' | 'await-handshake' | 'authorizing' | 'established'
   clientDeviceId?: string
   peerIdentityKey?: string
   pairingProof?: string

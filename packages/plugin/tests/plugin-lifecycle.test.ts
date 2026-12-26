@@ -18,6 +18,48 @@ afterEach(async () => {
 })
 
 describe('Cordis plugin lifecycle', () => {
+  it('stops the LAN listener when its authorization changes', async () => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-lan-config-'))
+    directories.push(dshHome)
+    vi.stubEnv('DSH_HOME', dshHome)
+    const networkFetch = vi.fn(async () => { throw new Error('unexpected network access') })
+    vi.stubGlobal('fetch', networkFetch)
+    let lanOnly: Config['lanOnly'] = { enabled: true, listenAddress: '127.0.0.1', port: 0 }
+    const entryRef = { get: () => ({ ...disabledAgentDomains, lanOnly }) }
+    const ctx = new Context()
+    ctx.provide('settings', settings({}))
+    ctx.provide('typertGateway', typertGateway())
+    ctx.provide('connection', connection())
+    const fiber = await ctx.plugin({ name: 'test-lan-lifecycle', apply: (pluginContext: Context) => remotePlugin.apply(pluginContext, entryRef as never) })
+    try {
+      let runtime: { config: { lanOnly?: { port?: number } } } | undefined
+      await vi.waitFor(() => {
+        runtime = ctx.get('dsHarnessRemote') as unknown as typeof runtime
+        expect(runtime?.config.lanOnly?.port).toBeGreaterThan(0)
+      }, LIFECYCLE_WAIT_OPTIONS)
+      const port = runtime!.config.lanOnly!.port!
+      const { connect } = await import('node:net')
+      const connects = () => new Promise<boolean>(resolve => {
+        const socket = connect({ host: '127.0.0.1', port })
+        socket.once('connect', () => { socket.destroy(); resolve(true) })
+        socket.once('error', () => resolve(false))
+      })
+      expect(await connects()).toBe(true)
+      const unchangedFilter = Object.create(fiber.ctx) as Record<symbol, unknown>
+      unchangedFilter[Context.filter] = (owner: { fiber: unknown }) => owner.fiber === fiber
+      ;(fiber.ctx as unknown as { emit: (thisArg: unknown, event: string, paths: unknown) => void }).emit(unchangedFilter, 'loader/volatile-update', [['hostControl']])
+      expect(await connects()).toBe(true)
+      lanOnly = { enabled: true, listenAddress: '127.0.0.1', port: 0, authorizedClient: { deviceId: '019a0000-0000-7000-8000-000000000001', publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' } }
+      const selfFilter = Object.create(fiber.ctx) as Record<symbol, unknown>
+      selfFilter[Context.filter] = (owner: { fiber: unknown }) => owner.fiber === fiber
+      ;(fiber.ctx as unknown as { emit: (thisArg: unknown, event: string, paths: unknown) => void }).emit(selfFilter, 'loader/volatile-update', [['lanOnly']])
+      await vi.waitFor(async () => expect(await connects()).toBe(false), LIFECYCLE_WAIT_OPTIONS)
+      expect(networkFetch).not.toHaveBeenCalled()
+    } finally {
+      await fiber.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
   it('migrates only owned legacy entries without disabling an unrelated plugin', async () => {
     const dshHome = await mkdtemp(join(tmpdir(), 'dsh-remote-legacy-ownership-'))
     directories.push(dshHome)

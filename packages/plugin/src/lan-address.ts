@@ -28,9 +28,9 @@ export function isLanOnlyAddress(address: string): boolean {
   if (version === 4) return ipv4InLanRange(host)
   if (version === 6) {
     const lower = host.toLowerCase()
-    return lower.startsWith('fe80:') // link-local
-      || lower.startsWith('fd') // ULA
-      || lower.startsWith('fc00:') // ULA (canonical form)
+    const first = Number.parseInt(lower.split(':')[0] || '0', 16)
+    return (first & 0xffc0) === 0xfe80 // fe80::/10 link-local
+      || (first & 0xfe00) === 0xfc00 // fc00::/7 ULA
   }
   return false
 }
@@ -39,6 +39,7 @@ export function isLanOnlyAddress(address: string): boolean {
 export function normalizeLanDialHost(value: string): string {
   let host = value.trim()
   if (host === '') throw new Error('LAN Host address must not be empty.')
+  if (isIP(host) !== 0) return host.toLowerCase()
   const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(host)
   if (scheme !== null) host = host.slice(scheme[0].length)
   host = host.split('/')[0]!
