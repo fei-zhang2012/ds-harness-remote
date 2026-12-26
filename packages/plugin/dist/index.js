@@ -133062,6 +133062,7 @@ import { randomInt } from "node:crypto";
 var LAN_CAPABILITIES = ["transport.relay", "harness.api.v1"];
 var HEARTBEAT_INTERVAL_MS2 = 25e3;
 var MAX_LAN_SOCKETS = 32;
+var AUTHENTICATION_TIMEOUT_MS = 15e3;
 var MAX_SOCKET_PAYLOAD_BYTES = MAX_RELAY_FRAME_BYTES * 2;
 var LAN_ACCESS_TOKEN_PREFIX2 = "lan1.";
 var lanAccessTokenBodySchema = external_exports.object({
@@ -133182,14 +133183,19 @@ var LanListener = class {
     socket.lanSession = session2;
     this.sockets.add(socket);
     session2.helloTimer = setTimeout(() => {
-      if (session2.state === "await-hello") socket.close(1008, "hello timeout");
+      if (session2.state === "await-hello") socket.terminate();
     }, HELLO_TIMEOUT_MS);
+    session2.authTimer = setTimeout(() => {
+      if (session2.state !== "established") socket.terminate();
+    }, AUTHENTICATION_TIMEOUT_MS);
+    session2.authTimer.unref?.();
     socket.on("message", (data2) => this.onMessage(socket, session2, data2));
     socket.on("close", () => this.onSocketClosed(socket, session2));
     socket.on("error", () => socket.close());
   }
   onSocketClosed(socket, session2) {
     clearTimeout(session2.helloTimer);
+    clearTimeout(session2.authTimer);
     this.sockets.delete(socket);
     const channel = session2.channel;
     if (channel !== void 0) {
@@ -133382,6 +133388,7 @@ var LanListener = class {
     });
     session2.channel = channel;
     session2.state = "established";
+    clearTimeout(session2.authTimer);
     void this.options.connections.accept(channel).then(() => {
       if (socket.readyState !== socket.OPEN || this.stopped) {
         return this.options.connections.closeConnection(connectionId, "CONNECTION_CLOSED");

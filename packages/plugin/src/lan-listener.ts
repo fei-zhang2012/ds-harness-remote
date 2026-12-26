@@ -62,6 +62,7 @@ const LAN_CAPABILITIES = ['transport.relay', 'harness.api.v1'] as const
 const HEARTBEAT_INTERVAL_MS = 25_000
 /** Bound unauthenticated resource consumption on the private listener. */
 const MAX_LAN_SOCKETS = 32
+const AUTHENTICATION_TIMEOUT_MS = 15_000
 /** JSON/base64url envelope overhead above the binary Relay frame limit. */
 const MAX_SOCKET_PAYLOAD_BYTES = MAX_RELAY_FRAME_BYTES * 2
 const LAN_ACCESS_TOKEN_PREFIX = 'lan1.'
@@ -187,8 +188,12 @@ export class LanListener {
     ;(socket as LanSocket).lanSession = session
     this.sockets.add(socket)
     session.helloTimer = setTimeout(() => {
-      if (session.state === 'await-hello') socket.close(1008, 'hello timeout')
+      if (session.state === 'await-hello') socket.terminate()
     }, HELLO_TIMEOUT_MS)
+    session.authTimer = setTimeout(() => {
+      if (session.state !== 'established') socket.terminate()
+    }, AUTHENTICATION_TIMEOUT_MS)
+    session.authTimer.unref?.()
     socket.on('message', (data: Buffer | string) => this.onMessage(socket, session, data))
     socket.on('close', () => this.onSocketClosed(socket, session))
     socket.on('error', () => socket.close())
@@ -196,6 +201,7 @@ export class LanListener {
 
   private onSocketClosed(socket: WebSocket, session: LanSession): void {
     clearTimeout(session.helloTimer)
+    clearTimeout(session.authTimer)
     this.sockets.delete(socket)
     const channel = session.channel
     if (channel !== undefined) {
@@ -404,6 +410,7 @@ export class LanListener {
     })
     session.channel = channel
     session.state = 'established'
+    clearTimeout(session.authTimer)
     void this.options.connections.accept(channel).then(() => {
       // Socket closure can race with queued controller acceptance.
       if (socket.readyState !== socket.OPEN || this.stopped) {
@@ -427,6 +434,7 @@ interface LanSession {
   noise?: NoiseIkSession
   channel?: LanPeerChannel
   helloTimer?: ReturnType<typeof setTimeout>
+  authTimer?: ReturnType<typeof setTimeout>
 }
 
 function randomPingNonce(): string {

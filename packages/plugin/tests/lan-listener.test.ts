@@ -151,6 +151,16 @@ describe('LAN listener integration', () => {
     expect(f.hosts.trustedPeer(f.client.deviceId)).toMatchObject({ publicKey: f.client.publicKey })
   })
 
+  it('times out an incomplete handshake even if the peer stays connected', async () => {
+    const f = await fixture()
+    const transport = f.transport()
+    await transport.connect()
+    await vi.waitFor(() => expect(f.hosts.trustedPeer(f.client.deviceId)).toBeUndefined())
+    await new Promise<void>(resolve => setTimeout(resolve, 15_200))
+    await expect(transport.send(new Uint8Array([1]))).rejects.toThrow()
+    expect(f.captured).toHaveLength(0)
+  }, 20_000)
+
   it('destroys an incomplete Noise session when the transport closes', async () => {
     const destroy = vi.spyOn(NoiseIkSession.prototype, 'destroy')
     try {
