@@ -1,5 +1,7 @@
 import { isIP } from 'node:net'
 
+export const LAN_DEFAULT_PORT = 8790
+
 /**
  * LAN-only listeners and dial targets are restricted to selected address ranges.
  * Routing and source-address checks alone do not prove isolation or Tailscale identity.

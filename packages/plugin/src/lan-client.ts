@@ -5,10 +5,7 @@ import type { LanOnlyConfig } from './config.js'
 import type { HostIdentity, IdentityStore, TrustedPeer } from './identity-store.js'
 import type { SafeLogger } from './logging.js'
 import { ClientModeError, shortId } from './client-runtime-contract.js'
-import { isLanOnlyAddress, normalizeLanDialHost } from './lan-address.js'
-
-/** Default LAN-only listener port when the Host config does not pin one. */
-export const LAN_DEFAULT_PORT = 8790
+import { isLanOnlyAddress, LAN_DEFAULT_PORT, normalizeLanDialHost } from './lan-address.js'
 
 export function lanGatewayBaseUrl(config: LanOnlyConfig): string {
   const raw = config.hostAddress?.trim()

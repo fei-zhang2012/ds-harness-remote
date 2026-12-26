@@ -31,7 +31,7 @@ import type { ConnectionController } from './connection-controller.js'
 import type { SafeLogger } from './logging.js'
 import { shortId } from './client-runtime-contract.js'
 import { uuidV7 } from './ids.js'
-import { isLanOnlyAddress, normalizeLanDialHost, resolveLanListenAddress } from './lan-address.js'
+import { isLanOnlyAddress, LAN_DEFAULT_PORT, normalizeLanDialHost, resolveLanListenAddress } from './lan-address.js'
 
 /**
  * LAN-only Host listener.
@@ -99,7 +99,7 @@ export class LanListener {
     if (this.stopped) throw new Error('LAN listener is stopped')
     if (this.server !== undefined) throw new Error('LAN listener already started')
     const host = resolveLanListenAddress(this.options.config.listenAddress)
-    const port = this.options.config.port ?? 0
+    const port = this.options.config.port ?? LAN_DEFAULT_PORT
     const create = this.options.createServer ?? ((opts) => new WsServer({
       host: opts.host,
       port: opts.port,

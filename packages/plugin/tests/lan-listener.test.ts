@@ -76,6 +76,19 @@ describe('LAN listener integration', () => {
     expect(await received).toEqual(request)
   })
 
+  it('uses the same default port on host and client', async () => {
+    const f = await fixture()
+    let requestedPort = -1
+    const listener = new LanListener({
+      config: { enabled: true, listenAddress: '127.0.0.1' }, identity: f.host, identities: f.hosts,
+      connections: {} as ConnectionController, logger: new SafeLogger({ debug() {}, info() {}, warn() {}, error() {} }),
+      createServer: options => { requestedPort = options.port; throw new Error('probe only') },
+    })
+    await expect(listener.start()).rejects.toThrow('probe only')
+    expect(requestedPort).toBe(8790)
+    expect(lanGatewayBaseUrl({ enabled: true, hostAddress: '127.0.0.1' })).toBe(`http://127.0.0.1:${requestedPort}`)
+  })
+
   it('fails cleanly if its TCP port is occupied', async () => {
     const f = await fixture()
     const dir = await mkdtemp(join(tmpdir(), 'lan-conflict-'))

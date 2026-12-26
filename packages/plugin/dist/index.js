@@ -89492,6 +89492,7 @@ import { isIP as isIP2 } from "node:net";
 
 // packages/plugin/src/lan-address.ts
 import { isIP } from "node:net";
+var LAN_DEFAULT_PORT = 8790;
 function ipv4InLanRange(address2) {
   const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(address2);
   if (match === null) return false;
@@ -89541,7 +89542,6 @@ function resolveLanListenAddress(configured) {
 }
 
 // packages/plugin/src/lan-client.ts
-var LAN_DEFAULT_PORT = 8790;
 function lanGatewayBaseUrl(config2) {
   const raw = config2.hostAddress?.trim();
   if (raw === void 0 || raw === "") {
@@ -133091,7 +133091,7 @@ var LanListener = class {
     if (this.stopped) throw new Error("LAN listener is stopped");
     if (this.server !== void 0) throw new Error("LAN listener already started");
     const host = resolveLanListenAddress(this.options.config.listenAddress);
-    const port = this.options.config.port ?? 0;
+    const port = this.options.config.port ?? LAN_DEFAULT_PORT;
     const create = this.options.createServer ?? ((opts) => new import_websocket_server.default({
       host: opts.host,
       port: opts.port,
