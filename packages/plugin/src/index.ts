@@ -549,7 +549,9 @@ async function activate(
         nextClientRuntime = new ClientModeRuntime(
           nextConfig,
           clientIdentities,
-          new ClientServerApi(clientIdentityOrigin, new ServerCredentialStore(clientIdentities.directory), fetch, nextConfig.httpServerAllowlist),
+          new ClientServerApi(clientIdentityOrigin, new ServerCredentialStore(clientIdentities.directory), lanOnlyEnabled
+            ? async () => { throw new Error('Server requests are disabled in LAN-only mode') }
+            : fetch, nextConfig.httpServerAllowlist),
           nativeTypertGateway,
           logger,
           nextRuntime,

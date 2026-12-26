@@ -47,6 +47,10 @@ describe('Cordis plugin lifecycle', () => {
         socket.once('error', () => resolve(false))
       })
       expect(await connects()).toBe(true)
+      await vi.waitFor(() => expect(ctx.get('dsHarnessRemoteClient')).toBeDefined(), LIFECYCLE_WAIT_OPTIONS)
+      const lanClient = ctx.get('dsHarnessRemoteClient') as unknown as { startClientOAuthQrLogin: (provider: 'github') => Promise<unknown> }
+      await expect(lanClient.startClientOAuthQrLogin('github')).rejects.toThrow()
+      expect(networkFetch).not.toHaveBeenCalled()
       const unchangedFilter = Object.create(fiber.ctx) as Record<symbol, unknown>
       unchangedFilter[Context.filter] = (owner: { fiber: unknown }) => owner.fiber === fiber
       ;(fiber.ctx as unknown as { emit: (thisArg: unknown, event: string, paths: unknown) => void }).emit(unchangedFilter, 'loader/volatile-update', [['hostControl']])
