@@ -1,9 +1,9 @@
 import { isIP } from 'node:net'
-import { networkInterfaces } from 'node:os'
 
 /**
- * LAN-only listeners and dial targets are restricted to addresses that cannot
- * be reached from the public Internet. Tailscale (CGNAT 100.64.0.0/10),
+ * LAN-only listeners and dial targets are restricted to selected address ranges.
+ * Routing and source-address checks alone do not prove isolation or Tailscale identity.
+ * Tailscale (CGNAT 100.64.0.0/10),
  * RFC1918 private ranges, loopback and IPv6 ULA/link-local qualify; anything
  * else is fail-closed.
  */
@@ -51,33 +51,17 @@ export function normalizeLanDialHost(value: string): string {
 }
 
 /**
- * Resolve the host address to bind. An explicitly configured LAN address wins;
- * otherwise prefer a Tailscale (100.64/10) interface address, then the first
- * other RFC1918 address. Fail-closed: no public bind, no 0.0.0.0 fallback.
+ * Resolve the host address to bind. An explicitly configured IP literal wins;
+ * otherwise bind to loopback. Fail-closed: never select an interface implicitly
+ * or fall back to a wildcard address.
  */
 export function resolveLanListenAddress(configured: string | undefined): string {
   if (configured !== undefined && configured.trim() !== '') {
     const host = configured.trim()
-    if (!isLanOnlyAddress(host)) {
+    if (isIP(host) === 0 || !isLanOnlyAddress(host)) {
       throw new Error(`LAN-only listen address "${host}" is not a private or Tailscale address; refusing to listen.`)
     }
     return host
   }
-  const candidates: string[] = []
-  for (const infos of Object.values(networkInterfaces())) {
-    for (const info of infos ?? []) {
-      if (info.internal) continue
-      const address = info.family === 'IPv6' ? normalizeLanDialHost(info.address) : info.address
-      if (isLanOnlyAddress(address)) candidates.push(address)
-    }
-  }
-  candidates.sort((a, b) => {
-    const tailscale = (v: string) => (v.startsWith('100.') ? 0 : 1)
-    return tailscale(a) - tailscale(b) || a.localeCompare(b)
-  })
-  const selected = candidates[0]
-  if (selected === undefined) {
-    throw new Error('LAN-only mode found no Tailscale or private network interface to listen on.')
-  }
-  return selected
+  return '127.0.0.1'
 }

@@ -307,7 +307,8 @@ async function activate(
     return
   }
 
-  const initialLanSettings = JSON.stringify(config.lanOnly ?? null)
+  const lanSecuritySnapshot = (value: ResolvedConfig) => JSON.stringify({ enabled: value.enabled, role: value.role, lanOnly: value.lanOnly ?? null })
+  const initialLanSettings = lanSecuritySnapshot(config)
   // Startup and daily npm dist-tags lookup backing the client update notice.
   // Lives for the whole activation so Server switches keep its snapshot.
   const updateChecker = new PluginUpdateChecker(logger)
@@ -725,10 +726,14 @@ async function activate(
         current = resolveConfig(settingsBinding?.get() ?? readConfig())
       } catch {
         runtime?.setRemoteRpcAllowlist?.([], [], false)
-        if (config.lanOnly?.enabled === true) void runtime?.close().catch(() => undefined)
+        if (config.lanOnly?.enabled === true) {
+          void runtime?.close().catch(() => undefined)
+          void clientRuntime?.close().catch(() => undefined)
+        }
         return
       }
-      if (JSON.stringify(current.lanOnly ?? null) !== initialLanSettings) {
+      if ((config.lanOnly?.enabled === true || current.lanOnly?.enabled === true)
+        && lanSecuritySnapshot(current) !== initialLanSettings) {
         // Do not leave the old authorization active after a configuration change.
         // A plugin restart is required to activate the new LAN configuration.
         void runtime?.close().catch(() => undefined)

@@ -18,14 +18,16 @@ afterEach(async () => {
 })
 
 describe('Cordis plugin lifecycle', () => {
-  it('stops the LAN listener when its authorization changes', async () => {
+  it.each(['authorization', 'disabled', 'role', 'invalid'] as const)('stops the LAN listener on %s configuration changes', async change => {
     const dshHome = await mkdtemp(join(tmpdir(), 'dsh-lan-config-'))
     directories.push(dshHome)
     vi.stubEnv('DSH_HOME', dshHome)
     const networkFetch = vi.fn(async () => { throw new Error('unexpected network access') })
     vi.stubGlobal('fetch', networkFetch)
     let lanOnly: Config['lanOnly'] = { enabled: true, listenAddress: '127.0.0.1', port: 0 }
-    const entryRef = { get: () => ({ ...disabledAgentDomains, lanOnly }) }
+    let enabled = true
+    let role: NonNullable<Config['role']> = 'both'
+    const entryRef = { get: () => ({ ...disabledAgentDomains, lanOnly, enabled, role }) }
     const ctx = new Context()
     ctx.provide('settings', settings({}))
     ctx.provide('typertGateway', typertGateway())
@@ -49,7 +51,10 @@ describe('Cordis plugin lifecycle', () => {
       unchangedFilter[Context.filter] = (owner: { fiber: unknown }) => owner.fiber === fiber
       ;(fiber.ctx as unknown as { emit: (thisArg: unknown, event: string, paths: unknown) => void }).emit(unchangedFilter, 'loader/volatile-update', [['hostControl']])
       expect(await connects()).toBe(true)
-      lanOnly = { enabled: true, listenAddress: '127.0.0.1', port: 0, authorizedClient: { deviceId: '019a0000-0000-7000-8000-000000000001', publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' } }
+      if (change === 'authorization') lanOnly = { enabled: true, listenAddress: '127.0.0.1', port: 0, authorizedClient: { deviceId: '019a0000-0000-7000-8000-000000000001', publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' } }
+      if (change === 'disabled') enabled = false
+      if (change === 'role') role = 'client'
+      if (change === 'invalid') lanOnly = { enabled: true, listenAddress: '127.0.0.1', port: -1 }
       const selfFilter = Object.create(fiber.ctx) as Record<symbol, unknown>
       selfFilter[Context.filter] = (owner: { fiber: unknown }) => owner.fiber === fiber
       ;(fiber.ctx as unknown as { emit: (thisArg: unknown, event: string, paths: unknown) => void }).emit(selfFilter, 'loader/volatile-update', [['lanOnly']])

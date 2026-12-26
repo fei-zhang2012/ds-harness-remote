@@ -2,11 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createRpcRequest, decodeMessage, encodeMessage, type RemoteMessage } from '@ds-harness-remote/protocol'
+import WebSocket from 'ws'
+import { createControlFrame, createRpcRequest, decodeMessage, encodeMessage, type RemoteMessage } from '@ds-harness-remote/protocol'
 import { ClientSecureTransport } from '../src/client-secure-transport.js'
 import type { ConnectionController } from '../src/connection-controller.js'
 import { IdentityStore } from '../src/identity-store.js'
-import { isLanOnlyAddress, normalizeLanDialHost } from '../src/lan-address.js'
+import { isLanOnlyAddress, normalizeLanDialHost, resolveLanListenAddress } from '../src/lan-address.js'
 import { LanListener, type LanPeerChannel } from '../src/lan-listener.js'
 import { createLanAdaptiveTransport, lanGatewayBaseUrl } from '../src/lan-client.js'
 import { SafeLogger } from '../src/logging.js'
@@ -45,10 +46,64 @@ async function fixture(authorized = true) {
   async function trustClient(key = client.publicKey) {
     await hosts.trustPeer({ deviceId: client.deviceId, name: client.name, platform: 'lan', publicKey: key, membershipId: 'lan-only' })
   }
-  return { host, client, hostPeer, hosts, captured, transport, trustClient, listener }
+  return { host, client, hostPeer, hosts, captured, transport, trustClient, listener, address }
 }
 
 describe('LAN listener integration', () => {
+  it('keeps an authenticated channel open after heartbeat responses', async () => {
+    const f = await fixture()
+    const transport = f.transport()
+    await transport.connect()
+    const secure = new ClientSecureTransport(transport, f.client, f.hostPeer)
+    cleanup.push(() => secure.close())
+    await secure.connect()
+    const peer = f.captured[0]!
+    const hostSocket = (peer as unknown as { options: { socket: WebSocket } }).options.socket
+    const receivedPong = new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('heartbeat pong timed out')), 2_000)
+      hostSocket.on('message', data => {
+        const frame = JSON.parse(data.toString()) as { type: string }
+        if (frame.type === 'pong') { clearTimeout(timeout); resolve() }
+      })
+    })
+    hostSocket.send(JSON.stringify(createControlFrame('ping', { nonce: 'regression' })))
+    await receivedPong
+    const request = createRpcRequest('harness.transport.describe', {}, 'after-heartbeat')
+    const received = new Promise<RemoteMessage>(resolve => peer.onMessage(resolve))
+    await secure.send(encodeMessage(request))
+    expect(await received).toEqual(request)
+  })
+
+  it('refuses restarting a stopped listener', async () => {
+    const f = await fixture()
+    await f.listener.stop()
+    await expect(f.listener.start()).rejects.toThrow('LAN listener is stopped')
+  })
+
+  it('bounds concurrent sockets and frees capacity after disconnect', async () => {
+    const f = await fixture()
+    const sockets: WebSocket[] = []
+    cleanup.push(async () => { for (const socket of sockets) socket.terminate() })
+    const dial = async () => {
+      const socket = new WebSocket(`ws://127.0.0.1:${f.address.port}`)
+      sockets.push(socket)
+      socket.on('error', () => undefined)
+      await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject) })
+      return socket
+    }
+    for (let i = 0; i < 32; i++) await dial()
+    const excess = await dial()
+    await new Promise<void>(resolve => excess.once('close', () => resolve()))
+    const first = sockets[0]!
+    const closed = new Promise<void>(resolve => first.once('close', () => resolve()))
+    first.terminate()
+    await closed
+    // Wait until the server processes the close before checking the freed slot.
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const replacement = await dial()
+    expect(replacement.readyState).toBe(WebSocket.OPEN)
+  })
+
   it('authenticates Noise and exchanges messages in both directions', async () => {
     const f = await fixture()
     await f.trustClient()
@@ -141,6 +196,13 @@ describe('LAN listener integration', () => {
 })
 
 describe('LAN addresses', () => {
+  it('defaults listening to loopback and refuses hostnames and wildcard addresses', () => {
+    expect(resolveLanListenAddress(undefined)).toBe('127.0.0.1')
+    expect(resolveLanListenAddress('100.64.1.2')).toBe('100.64.1.2')
+    for (const address of ['localhost', '0.0.0.0', '::', 'example.com', '8.8.8.8']) {
+      expect(() => resolveLanListenAddress(address)).toThrow()
+    }
+  })
   it.each(['8.8.8.8', 'example.com', 'localhost', '100.128.0.1', '2001:4860:4860::8888'])('rejects non-LAN dial target %s', hostAddress => {
     expect(() => lanGatewayBaseUrl({ enabled: true, hostAddress })).toThrow(/IP literal/)
   })

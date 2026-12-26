@@ -89492,7 +89492,6 @@ import { isIP as isIP2 } from "node:net";
 
 // packages/plugin/src/lan-address.ts
 import { isIP } from "node:net";
-import { networkInterfaces } from "node:os";
 function ipv4InLanRange(address2) {
   const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(address2);
   if (match === null) return false;
@@ -89533,28 +89532,12 @@ function normalizeLanDialHost(value) {
 function resolveLanListenAddress(configured) {
   if (configured !== void 0 && configured.trim() !== "") {
     const host = configured.trim();
-    if (!isLanOnlyAddress(host)) {
+    if (isIP(host) === 0 || !isLanOnlyAddress(host)) {
       throw new Error(`LAN-only listen address "${host}" is not a private or Tailscale address; refusing to listen.`);
     }
     return host;
   }
-  const candidates = [];
-  for (const infos of Object.values(networkInterfaces())) {
-    for (const info of infos ?? []) {
-      if (info.internal) continue;
-      const address2 = info.family === "IPv6" ? normalizeLanDialHost(info.address) : info.address;
-      if (isLanOnlyAddress(address2)) candidates.push(address2);
-    }
-  }
-  candidates.sort((a, b) => {
-    const tailscale = (v) => v.startsWith("100.") ? 0 : 1;
-    return tailscale(a) - tailscale(b) || a.localeCompare(b);
-  });
-  const selected = candidates[0];
-  if (selected === void 0) {
-    throw new Error("LAN-only mode found no Tailscale or private network interface to listen on.");
-  }
-  return selected;
+  return "127.0.0.1";
 }
 
 // packages/plugin/src/lan-client.ts
@@ -97308,7 +97291,7 @@ function normalizeTerminalEnvironment(endpoint, value) {
 import { randomBytes as randomBytes12 } from "node:crypto";
 import { createSocket as createSocket4 } from "node:dgram";
 import { isIPv4 as isIPv47, isIPv6 as isIPv63 } from "node:net";
-import { networkInterfaces as networkInterfaces3 } from "node:os";
+import { networkInterfaces as networkInterfaces2 } from "node:os";
 
 // packages/plugin/src/native-rtc-helper.ts
 import { spawn, spawnSync } from "node:child_process";
@@ -98126,7 +98109,7 @@ async function loadNodeRtcFactory(options = {}) {
   const inProcess = backend === "native-inprocess" && !isElectronRuntime2();
   const useWerift = backend === "werift" || shouldUseWeriftForLinuxLibc(process.platform, linuxGlibcVersion());
   const nativeFactory = useWerift ? void 0 : inProcess ? await loadNativeRtcFactory().catch(() => void 0) : await loadExternalNativeRtcFactory().catch(() => void 0);
-  if (options.preferredHostIpv4Candidates === void 0 && options.routeTargets?.length && (process.platform === "win32" || options.interfaces !== void 0) && Object.keys(options.interfaces ?? networkInterfaces3()).some((name2) => HYPERV_SWITCH.test(name2))) {
+  if (options.preferredHostIpv4Candidates === void 0 && options.routeTargets?.length && (process.platform === "win32" || options.interfaces !== void 0) && Object.keys(options.interfaces ?? networkInterfaces2()).some((name2) => HYPERV_SWITCH.test(name2))) {
     const preferredHostIpv4Candidates = await detectRouteHostIpv4Candidates(options.routeTargets, options.routeProbeTimeoutMs);
     options = { ...options, preferredHostIpv4Candidates };
   }
@@ -98500,7 +98483,7 @@ function buildWeriftFactory(werift, options = {}) {
   };
 }
 function buildWeriftPeerConnection(werift, orderedIceServers, configuration, options) {
-  const interfaces = options.interfaces ?? networkInterfaces3();
+  const interfaces = options.interfaces ?? networkInterfaces2();
   const hostIpv4Candidates = detectHostIpv4Candidates(interfaces, options.preferredHostIpv4Candidates);
   const hostIpv6Candidates = detectHostIpv6Candidates(interfaces);
   const allowedHostAddresses = /* @__PURE__ */ new Set([...hostIpv4Candidates, ...hostIpv6Candidates]);
@@ -98997,7 +98980,7 @@ function wrapLocalCandidateFilterFactory(factory, options = {}) {
   return {
     create(configuration) {
       const blockedHostAddresses = detectBlockedHostAddresses(
-        options.interfaces ?? networkInterfaces3(),
+        options.interfaces ?? networkInterfaces2(),
         options.preferredHostIpv4Candidates
       );
       const raw = factory.create(configuration);
@@ -132299,7 +132282,7 @@ function redact(value, key = "") {
 import { randomBytes as randomBytes15, randomUUID as randomUUID21 } from "node:crypto";
 import { createServer as createServer4, request } from "node:http";
 import { request as secureRequest } from "node:https";
-import { networkInterfaces as networkInterfaces4 } from "node:os";
+import { networkInterfaces as networkInterfaces3 } from "node:os";
 import { isIPv6 as isIPv64 } from "node:net";
 var form = '<form method="post" action="/__remote/session"><input type="hidden" name="browserGrant"></form>';
 var browserPage = form + `<script>
@@ -132332,7 +132315,7 @@ var DshWebLanPeer = class {
   async listenAddress(pair) {
     const address2 = await this.address(pair).catch(() => void 0);
     if (!address2 || (pair ? address2 !== pair.hostAddress : this.mode() !== "LAN" || !isDshWebLanAddress(address2))) return;
-    return Object.values(networkInterfaces4()).flat().some((iface) => iface?.address === address2 && (!iface.internal || address2 === "127.0.0.1")) ? address2 : void 0;
+    return Object.values(networkInterfaces3()).flat().some((iface) => iface?.address === address2 && (!iface.internal || address2 === "127.0.0.1")) ? address2 : void 0;
   }
   async onLan() {
     return this.available() && await this.listenAddress() !== void 0;
@@ -132886,9 +132869,9 @@ var SessionTransferPeer = class {
 // packages/plugin/src/lan-upload.ts
 import { randomBytes as randomBytes16 } from "node:crypto";
 import { createServer as createServer5 } from "node:http";
-import { networkInterfaces as networkInterfaces5 } from "node:os";
+import { networkInterfaces as networkInterfaces4 } from "node:os";
 var LanUploadHost = class {
-  constructor(upload, owner, localAddresses = () => Object.values(networkInterfaces5()).flatMap((list2) => list2 ?? []).filter((a) => a.family === "IPv4" && !a.internal).map((a) => a.address)) {
+  constructor(upload, owner, localAddresses = () => Object.values(networkInterfaces4()).flatMap((list2) => list2 ?? []).filter((a) => a.family === "IPv4" && !a.internal).map((a) => a.address)) {
     this.upload = upload;
     this.owner = owner;
     this.localAddresses = localAddresses;
@@ -133078,6 +133061,7 @@ function unavailable2() {
 import { randomInt } from "node:crypto";
 var LAN_CAPABILITIES = ["transport.relay", "harness.api.v1"];
 var HEARTBEAT_INTERVAL_MS2 = 25e3;
+var MAX_LAN_SOCKETS = 32;
 var MAX_SOCKET_PAYLOAD_BYTES = MAX_RELAY_FRAME_BYTES * 2;
 var LAN_ACCESS_TOKEN_PREFIX2 = "lan1.";
 var lanAccessTokenBodySchema = external_exports.object({
@@ -133103,6 +133087,7 @@ var LanListener = class {
     return this.options.config.listenAddress;
   }
   async start() {
+    if (this.stopped) throw new Error("LAN listener is stopped");
     if (this.server !== void 0) throw new Error("LAN listener already started");
     const host = resolveLanListenAddress(this.options.config.listenAddress);
     const port = this.options.config.port ?? 0;
@@ -133119,12 +133104,26 @@ var LanListener = class {
     });
     this.heartbeatTimer = setInterval(() => this.sweepIdleSockets(), HEARTBEAT_INTERVAL_MS2);
     this.heartbeatTimer.unref?.();
-    await new Promise((resolve13, reject) => {
-      const server = this.server;
-      server.once("error", reject);
-      server.once("listening", () => resolve13());
-    });
-    const address2 = this.server.address();
+    const server = this.server;
+    try {
+      await new Promise((resolve13, reject) => {
+        const onError = (error62) => {
+          server.off("listening", onListening);
+          reject(error62);
+        };
+        const onListening = () => {
+          server.off("error", onError);
+          resolve13();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+      });
+    } catch (error62) {
+      await this.stop();
+      throw error62;
+    }
+    if (this.stopped) throw new Error("LAN listener stopped during startup");
+    const address2 = server.address();
     if (address2 === null || typeof address2 === "string") throw new Error("LAN listener did not bind a TCP address");
     this.options.logger.info("lan-only listener ready", {
       listen: `${address2.address}:${address2.port}`,
@@ -133136,7 +133135,7 @@ var LanListener = class {
     if (this.stopped) return;
     this.stopped = true;
     if (this.heartbeatTimer !== void 0) clearInterval(this.heartbeatTimer);
-    for (const socket of this.sockets) socket.close(1001, "listener stopped");
+    for (const socket of this.sockets) socket.terminate();
     this.sockets.clear();
     const server = this.server;
     this.server = void 0;
@@ -133163,10 +133162,14 @@ var LanListener = class {
     }
   }
   onConnection(socket, request2) {
+    if (this.stopped || this.sockets.size >= MAX_LAN_SOCKETS) {
+      socket.terminate();
+      return;
+    }
     const remote = normalizeRemoteAddress(request2.socket.remoteAddress);
     if (remote === void 0 || !isLanOnlyAddress(remote)) {
       this.options.logger.warn("refusing non-LAN connection to lan-only listener", { remote: request2.socket.remoteAddress });
-      socket.close(1008, "LAN only");
+      socket.terminate();
       return;
     }
     const session2 = {
@@ -133231,7 +133234,11 @@ var LanListener = class {
       return;
     }
     if (type === "ping") {
-      this.send(socket, "pong", payload ?? { nonce: "lan" });
+      this.send(socket, "pong", pingPongPayloadSchema.parse(payload));
+      return;
+    }
+    if (type === "pong") {
+      pingPongPayloadSchema.parse(payload);
       return;
     }
     if (type === "connection.lease.request") {
@@ -135121,7 +135128,7 @@ function createNodeWebSocket(url2) {
 // packages/plugin/src/ipv6-on-link.ts
 import { execFile as execFile6 } from "node:child_process";
 import { isIP as isIP4 } from "node:net";
-import { networkInterfaces as networkInterfaces6 } from "node:os";
+import { networkInterfaces as networkInterfaces5 } from "node:os";
 import { promisify as promisify7 } from "node:util";
 var run = promisify7(execFile6);
 var reachableNeighborStates = /* @__PURE__ */ new Set(["REACHABLE", "STALE", "DELAY", "PROBE"]);
@@ -135134,7 +135141,7 @@ async function isIpv6OnLink(local, remote) {
     if (localAddress === remoteAddress) return false;
     const [route] = await ipJson("route", "get", remote, "from", local);
     if (typeof route?.dev !== "string" || route.gateway !== void 0 || route.via !== void 0 || route.type !== void 0 && route.type !== "unicast") return false;
-    if (!networkInterfaces6()[route.dev]?.some((entry2) => entry2.family === "IPv6" && !entry2.internal && address2(entry2.address) === localAddress)) return false;
+    if (!networkInterfaces5()[route.dev]?.some((entry2) => entry2.family === "IPv6" && !entry2.internal && address2(entry2.address) === localAddress)) return false;
     const neighbors = await ipJson("neigh", "show", "to", remote, "dev", route.dev);
     return neighbors.some((neighbor) => typeof neighbor.dst === "string" && isIP4(neighbor.dst) === 6 && address2(neighbor.dst) === remoteAddress && typeof neighbor.lladdr === "string" && Array.isArray(neighbor.state) && neighbor.state.some((state2) => reachableNeighborStates.has(state2)));
   } catch {
@@ -144856,7 +144863,8 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false, p
     }
     return;
   }
-  const initialLanSettings = JSON.stringify(config2.lanOnly ?? null);
+  const lanSecuritySnapshot = (value) => JSON.stringify({ enabled: value.enabled, role: value.role, lanOnly: value.lanOnly ?? null });
+  const initialLanSettings = lanSecuritySnapshot(config2);
   const updateChecker = new PluginUpdateChecker(logger2);
   const pluginUpgrade = new LocalPluginUpgrade(
     updateChecker,
@@ -145206,10 +145214,13 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false, p
         current = resolveConfig(settingsBinding?.get() ?? readConfig());
       } catch {
         runtime?.setRemoteRpcAllowlist?.([], [], false);
-        if (config2.lanOnly?.enabled === true) void runtime?.close().catch(() => void 0);
+        if (config2.lanOnly?.enabled === true) {
+          void runtime?.close().catch(() => void 0);
+          void clientRuntime?.close().catch(() => void 0);
+        }
         return;
       }
-      if (JSON.stringify(current.lanOnly ?? null) !== initialLanSettings) {
+      if ((config2.lanOnly?.enabled === true || current.lanOnly?.enabled === true) && lanSecuritySnapshot(current) !== initialLanSettings) {
         void runtime?.close().catch(() => void 0);
         void clientRuntime?.close().catch(() => void 0);
         logger2.warn("LAN settings changed; Remote stopped until plugin restart");

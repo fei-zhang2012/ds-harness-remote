@@ -13,6 +13,7 @@ import {
   encodeControlFrame,
   encodeMessage,
   helloPayloadSchema,
+  pingPongPayloadSchema,
   relayPayloadSchema,
   secureHandshakePayloadSchema,
 } from '@ds-harness-remote/protocol'
@@ -59,6 +60,8 @@ export interface LanListenerOptions {
 
 const LAN_CAPABILITIES = ['transport.relay', 'harness.api.v1'] as const
 const HEARTBEAT_INTERVAL_MS = 25_000
+/** Bound unauthenticated resource consumption on the private listener. */
+const MAX_LAN_SOCKETS = 32
 /** JSON/base64url envelope overhead above the binary Relay frame limit. */
 const MAX_SOCKET_PAYLOAD_BYTES = MAX_RELAY_FRAME_BYTES * 2
 const LAN_ACCESS_TOKEN_PREFIX = 'lan1.'
@@ -92,6 +95,7 @@ export class LanListener {
   }
 
   async start(): Promise<{ host: string; port: number }> {
+    if (this.stopped) throw new Error('LAN listener is stopped')
     if (this.server !== undefined) throw new Error('LAN listener already started')
     const host = resolveLanListenAddress(this.options.config.listenAddress)
     const port = this.options.config.port ?? 0
@@ -108,12 +112,20 @@ export class LanListener {
     })
     this.heartbeatTimer = setInterval(() => this.sweepIdleSockets(), HEARTBEAT_INTERVAL_MS)
     this.heartbeatTimer.unref?.()
-    await new Promise<void>((resolve, reject) => {
-      const server = this.server!
-      server.once('error', reject)
-      server.once('listening', () => resolve())
-    })
-    const address = this.server.address()
+    const server = this.server
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (error: Error) => { server.off('listening', onListening); reject(error) }
+        const onListening = () => { server.off('error', onError); resolve() }
+        server.once('error', onError)
+        server.once('listening', onListening)
+      })
+    } catch (error) {
+      await this.stop()
+      throw error
+    }
+    if (this.stopped) throw new Error('LAN listener stopped during startup')
+    const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('LAN listener did not bind a TCP address')
     this.options.logger.info('lan-only listener ready', {
       listen: `${address.address}:${address.port}`,
@@ -126,7 +138,7 @@ export class LanListener {
     if (this.stopped) return
     this.stopped = true
     if (this.heartbeatTimer !== undefined) clearInterval(this.heartbeatTimer)
-    for (const socket of this.sockets) socket.close(1001, 'listener stopped')
+    for (const socket of this.sockets) socket.terminate()
     this.sockets.clear()
     const server = this.server
     this.server = undefined
@@ -155,10 +167,14 @@ export class LanListener {
   }
 
   private onConnection(socket: WebSocket, request: { socket: { remoteAddress?: string } }): void {
+    if (this.stopped || this.sockets.size >= MAX_LAN_SOCKETS) {
+      socket.terminate()
+      return
+    }
     const remote = normalizeRemoteAddress(request.socket.remoteAddress)
     if (remote === undefined || !isLanOnlyAddress(remote)) {
       this.options.logger.warn('refusing non-LAN connection to lan-only listener', { remote: request.socket.remoteAddress })
-      socket.close(1008, 'LAN only')
+      socket.terminate()
       return
     }
     const session: LanSession = {
@@ -227,8 +243,11 @@ export class LanListener {
       return
     }
     if (type === 'ping') {
-      // The client echoes pong with the exact ping payload; keep it schema-valid.
-      this.send(socket, 'pong', payload ?? { nonce: 'lan' })
+      this.send(socket, 'pong', pingPongPayloadSchema.parse(payload))
+      return
+    }
+    if (type === 'pong') {
+      pingPongPayloadSchema.parse(payload)
       return
     }
     if (type === 'connection.lease.request') {
