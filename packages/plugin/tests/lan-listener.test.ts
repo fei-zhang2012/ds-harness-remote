@@ -45,7 +45,7 @@ async function fixture(authorized = true) {
   async function trustClient(key = client.publicKey) {
     await hosts.trustPeer({ deviceId: client.deviceId, name: client.name, platform: 'lan', publicKey: key, membershipId: 'lan-only' })
   }
-  return { host, client, hostPeer, hosts, captured, transport, trustClient }
+  return { host, client, hostPeer, hosts, captured, transport, trustClient, listener }
 }
 
 describe('LAN listener integration', () => {
@@ -99,6 +99,18 @@ describe('LAN listener integration', () => {
     await expect(f.transport().connect()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
     expect(f.hosts.trustedPeer(f.client.deviceId)).toBeUndefined()
     expect(f.captured).toHaveLength(0)
+  })
+
+  it('closes an established channel when the listener stops', async () => {
+    const f = await fixture()
+    const transport = f.transport()
+    await transport.connect()
+    const secure = new ClientSecureTransport(transport, f.client, f.hostPeer)
+    cleanup.push(() => secure.close())
+    await secure.connect()
+    expect(f.captured).toHaveLength(1)
+    await f.listener.stop()
+    await expect(f.captured[0]!.send(createRpcRequest('harness.transport.describe', {}, 'after-stop'))).rejects.toThrow()
   })
 
   it('refuses legacy PIN pairing before sending a proof', async () => {
