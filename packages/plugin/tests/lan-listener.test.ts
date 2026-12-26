@@ -74,6 +74,18 @@ describe('LAN listener integration', () => {
     expect(await received).toEqual(request)
   })
 
+  it('fails cleanly if its TCP port is occupied', async () => {
+    const f = await fixture()
+    const dir = await mkdtemp(join(tmpdir(), 'lan-conflict-'))
+    cleanup.push(() => rm(dir, { recursive: true, force: true }))
+    const hostStore = new IdentityStore({ directory: join(dir, 'host'), role: 'host' })
+    const host = await hostStore.loadOrCreate('host')
+    const listener = new LanListener({ config: { enabled: true, listenAddress: '127.0.0.1', port: f.address.port }, identity: host, identities: hostStore, connections: {} as ConnectionController, logger: new SafeLogger({ debug() {}, info() {}, warn() {}, error() {} }) })
+    cleanup.push(() => listener.stop())
+    await expect(listener.start()).rejects.toMatchObject({ code: 'EADDRINUSE' })
+    await expect(listener.start()).rejects.toThrow('LAN listener is stopped')
+  })
+
   it('refuses restarting a stopped listener', async () => {
     const f = await fixture()
     await f.listener.stop()
