@@ -6421,7 +6421,7 @@ import { setTimeout as setTimeout2 } from "timers/promises";
 import { createCipheriv, createDecipheriv } from "crypto";
 import {
   createHash as createHash2,
-  createHmac as createHmac2,
+  createHmac,
   createPrivateKey,
   createPublicKey,
   diffieHellman
@@ -6432,8 +6432,8 @@ import { createCipheriv as createCipheriv4, createHmac as createHmac3 } from "cr
 import {
   createCipheriv as createCipheriv2,
   createDecipheriv as createDecipheriv2,
-  createHmac as createHmac22,
-  timingSafeEqual as timingSafeEqual2
+  createHmac as createHmac2,
+  timingSafeEqual
 } from "crypto";
 import { createCipheriv as createCipheriv3, createDecipheriv as createDecipheriv3 } from "crypto";
 import { setTimeout as setTimeout3 } from "timers/promises";
@@ -6459,7 +6459,7 @@ import { isIPv4 as isIPv43 } from "node:net";
 import { promises as dns } from "node:dns";
 import { isIP as isIP22, SocketAddress } from "node:net";
 import { connect as connect3, createServer as createServer2 } from "node:net";
-import { isIP as isIP3 } from "node:net";
+import { isIP as isIP32 } from "node:net";
 import * as tls2 from "node:tls";
 import { setTimeout as setTimeout42 } from "timers/promises";
 import { createHash as createHash3 } from "crypto";
@@ -7166,7 +7166,7 @@ function prfPreMasterSecret(publicKey, privateKey, curve) {
   }
 }
 function hmac2(algorithm, secret, data2) {
-  const hash22 = createHmac2(algorithm, secret);
+  const hash22 = createHmac(algorithm, secret);
   hash22.update(data2);
   return hash22.digest();
 }
@@ -8173,7 +8173,7 @@ function finalizeSrtpRtpHeader(header, packet, message = "Failed to authenticate
   return header;
 }
 function assertAuthTag(actual, expected, message) {
-  if (actual.length !== expected.length || !timingSafeEqual2(actual, expected)) {
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     throw new SrtpAuthenticationError(message);
   }
 }
@@ -8861,7 +8861,7 @@ function channelKey(addr) {
   return JSON.stringify(addr);
 }
 function selectTurnUdpSocketType(address2, udpFamily) {
-  const literalFamily = isIP3(address2[0]);
+  const literalFamily = isIP32(address2[0]);
   if (literalFamily === 4 || literalFamily === 6) {
     if (udpFamily && udpFamily !== literalFamily) {
       log23("udpFamily ignored for IP literal TURN server", {
@@ -8937,7 +8937,7 @@ function alternateTlsOptions(configured, alternateDomain, tlsOptions = {}) {
   return {
     ...tlsOptions,
     // SNI cannot carry an IP literal.
-    servername: isIP3(identity3) ? void 0 : identity3,
+    servername: isIP32(identity3) ? void 0 : identity3,
     checkServerIdentity: (_host, cert) => checkServerIdentity2(identity3, cert)
   };
 }
@@ -16328,7 +16328,7 @@ var init_lib = __esm({
         return [out, header];
       }
       generateSrtcpAuthTag(buf) {
-        const srtcpSessionAuth = createHmac22("sha1", this.srtcpSessionAuthTag);
+        const srtcpSessionAuth = createHmac2("sha1", this.srtcpSessionAuthTag);
         return srtcpSessionAuth.update(buf).digest().slice(0, 10);
       }
       generateCounter(sequenceNumber, rolloverCounter, ssrc, sessionSalt) {
@@ -16342,7 +16342,7 @@ var init_lib = __esm({
         return counter2;
       }
       generateSrtpAuthTag(roc, ...buffers) {
-        const srtpSessionAuth = createHmac22("sha1", this.srtpSessionAuthTag);
+        const srtpSessionAuth = createHmac2("sha1", this.srtpSessionAuthTag);
         const rocRaw = Buffer.alloc(4);
         rocRaw.writeUInt32BE(roc);
         for (const buf of buffers) {
@@ -76759,7 +76759,8 @@ var entryConfigSchema = Schema.object({
     hostAddress: Schema.string(),
     hostDeviceId: Schema.string(),
     hostPublicKey: Schema.string(),
-    pairingPin: Schema.string()
+    pairingPin: Schema.string(),
+    authorizedClient: Schema.object({ deviceId: Schema.string(), publicKey: Schema.string() })
   })
 });
 function withVolatileSchema(schema) {
@@ -76815,11 +76816,21 @@ var configSchema = external_exports.object({
     hostAddress: external_exports.string().trim().min(1).max(256).optional(),
     hostDeviceId: external_exports.string().trim().min(1).max(128).optional(),
     hostPublicKey: external_exports.string().trim().min(1).max(4096).optional(),
-    pairingPin: external_exports.string().trim().min(6).max(64).optional()
+    pairingPin: external_exports.string().trim().min(6).max(64).optional(),
+    authorizedClient: external_exports.preprocess((value) => {
+      if (typeof value === "object" && value !== null && Object.keys(value).length === 0) return void 0;
+      return value;
+    }, external_exports.object({
+      deviceId: external_exports.string().uuid(),
+      publicKey: external_exports.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u)
+    }).strict().optional())
   }).strict().optional()
 }).strict();
 function resolveConfig(input4 = {}, env = process.env) {
   const parsed = configSchema.parse(input4);
+  if (parsed.lanOnly?.enabled === true && parsed.lanOnly.pairingPin !== void 0) {
+    throw new TypeError("LAN PIN pairing is disabled; provision peer identities locally.");
+  }
   const configuredCursorBackend = parsed.acp?.backends?.find((item) => item.id === "cursor");
   const legacyCursorEnabled = parsed.acp?.backend === "cursor" ? parsed.acp.enabled : void 0;
   const cursorEnabled = configuredCursorBackend?.enabled ?? parsed.cursor?.enabled ?? legacyCursorEnabled ?? false;
@@ -76843,7 +76854,8 @@ function resolveConfig(input4 = {}, env = process.env) {
     ...parsed.lanOnly.hostAddress === void 0 ? {} : { hostAddress: parsed.lanOnly.hostAddress },
     ...parsed.lanOnly.hostDeviceId === void 0 ? {} : { hostDeviceId: parsed.lanOnly.hostDeviceId },
     ...parsed.lanOnly.hostPublicKey === void 0 ? {} : { hostPublicKey: parsed.lanOnly.hostPublicKey },
-    ...parsed.lanOnly.pairingPin === void 0 ? {} : { pairingPin: parsed.lanOnly.pairingPin }
+    ...parsed.lanOnly.pairingPin === void 0 ? {} : { pairingPin: parsed.lanOnly.pairingPin },
+    ...parsed.lanOnly.authorizedClient === void 0 ? {} : { authorizedClient: parsed.lanOnly.authorizedClient }
   } : void 0;
   if (lanOnly !== void 0 && serverUrl !== void 0) {
     throw new TypeError("lanOnly and serverUrl are mutually exclusive; remove one to start the Remote plugin.");
@@ -89476,6 +89488,9 @@ async function waitForResponder(inner, noise, signal) {
   });
 }
 
+// packages/plugin/src/lan-client.ts
+import { isIP as isIP2 } from "node:net";
+
 // packages/plugin/src/lan-address.ts
 import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -89498,13 +89513,15 @@ function isLanOnlyAddress(address2) {
   if (version3 === 4) return ipv4InLanRange(host);
   if (version3 === 6) {
     const lower = host.toLowerCase();
-    return lower.startsWith("fe80:") || lower.startsWith("fd") || lower.startsWith("fc00:");
+    const first2 = Number.parseInt(lower.split(":")[0] || "0", 16);
+    return (first2 & 65472) === 65152 || (first2 & 65024) === 64512;
   }
   return false;
 }
 function normalizeLanDialHost(value) {
   let host = value.trim();
   if (host === "") throw new Error("LAN Host address must not be empty.");
+  if (isIP(host) !== 0) return host.toLowerCase();
   const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(host);
   if (scheme !== null) host = host.slice(scheme[0].length);
   host = host.split("/")[0];
@@ -89541,23 +89558,6 @@ function resolveLanListenAddress(configured) {
   return selected;
 }
 
-// packages/plugin/src/lan-pairing.ts
-import { createHmac, timingSafeEqual } from "node:crypto";
-function lanPairingProof(pin, clientDeviceId, clientPublicKey) {
-  if (pin.length < 6 || pin.length > 64) throw new Error("LAN pairing PIN must be 6-64 characters.");
-  return createHmac("sha256", `lan-pairing:${pin}`).update(`${clientDeviceId}\0${clientPublicKey}`).digest("base64url");
-}
-function verifyLanPairingProof(pin, clientDeviceId, clientPublicKey, proof) {
-  let expected;
-  try {
-    expected = Buffer.from(lanPairingProof(pin, clientDeviceId, clientPublicKey), "base64url");
-  } catch {
-    return false;
-  }
-  const actual = Buffer.from(proof, "base64url");
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
-}
-
 // packages/plugin/src/lan-client.ts
 var LAN_DEFAULT_PORT = 8790;
 function lanGatewayBaseUrl(config2) {
@@ -89574,6 +89574,8 @@ function lanGatewayBaseUrl(config2) {
   if (ipv63 !== null) {
     host = ipv63[0].startsWith("[") && ipv63[1] === void 0 ? ipv63[0].slice(1, -1) : ipv63[0];
     if (ipv63[1] !== void 0) port = Number(ipv63[1]);
+  } else if (isIP2(withoutPath) === 6) {
+    host = withoutPath;
   } else {
     const parts = withoutPath.split(":");
     if (parts.length > 1 && parts[1] !== "") {
@@ -89582,10 +89584,13 @@ function lanGatewayBaseUrl(config2) {
     }
   }
   host = normalizeLanDialHost(host);
+  if (isIP2(host) === 0 || !isLanOnlyAddress(host)) {
+    throw new ClientModeError("LAN_ADDRESS_REQUIRED", "The LAN Host must be a private, Tailscale, or loopback IP literal.");
+  }
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new ClientModeError("LAN_ADDRESS_REQUIRED", "The LAN Host port is invalid.");
   }
-  return `http://${host}:${port}`;
+  return `http://${isIP2(host) === 6 ? `[${host}]` : host}:${port}`;
 }
 async function ensureLanHostPeer(identities, config2, targetDeviceId, logger2) {
   const hostDeviceId = config2.hostDeviceId?.trim() || targetDeviceId;
@@ -89620,17 +89625,23 @@ function createLanAdaptiveTransport(options) {
     capabilities: ["transport.relay", "harness.api.v1"],
     preferredTransports: ["relay"],
     deviceId: identity3.deviceId,
-    // The LAN listener authorizes by Noise identity + trusted peers, not bearer tokens.
-    accessToken: "lan-only",
+    // Carry only the public identity in the opaque hello field. First-time
+    // authorization must be provisioned out of band, never via a static PIN.
+    accessToken: lanAccessToken(identity3, config2.pairingPin),
     targetDeviceId: target3.deviceId,
     forceRelay: true,
     signal: options.signal,
-    connectRequestExtras: {
-      clientIdentityKey: identity3.publicKey,
-      ...config2.pairingPin === void 0 ? {} : { pairingProof: lanPairingProof(config2.pairingPin, identity3.deviceId, identity3.publicKey) }
-    },
     onDisconnect: options.onDisconnect
   });
+}
+var LAN_ACCESS_TOKEN_PREFIX = "lan1.";
+function lanAccessToken(identity3, pairingPin) {
+  if (pairingPin !== void 0) throw new Error("LAN PIN pairing is disabled; provision peer identities locally.");
+  const body = JSON.stringify({
+    v: 1,
+    clientIdentityKey: identity3.publicKey
+  });
+  return LAN_ACCESS_TOKEN_PREFIX + toBase64Url(new TextEncoder().encode(body));
 }
 
 // packages/plugin/src/ice-servers.ts
@@ -107094,7 +107105,7 @@ var ClientModeRuntime = class {
       deviceId: shortId(identity3.deviceId),
       fingerprint: identity3.fingerprint
     });
-    if (this.config.hostControl?.enabled !== false && this.host !== void 0 && this.server.hasStoredAuthorization !== void 0) {
+    if (this.config.lanOnly?.enabled !== true && this.config.hostControl?.enabled !== false && this.host !== void 0 && this.server.hasStoredAuthorization !== void 0) {
       try {
         if (await this.server.hasStoredAuthorization()) {
           await this.authorizeHostByDefault();
@@ -133069,10 +133080,18 @@ import { randomInt } from "node:crypto";
 var LAN_CAPABILITIES = ["transport.relay", "harness.api.v1"];
 var HEARTBEAT_INTERVAL_MS2 = 25e3;
 var MAX_SOCKET_PAYLOAD_BYTES = MAX_RELAY_FRAME_BYTES * 2;
-var lanConnectRequestSchema = connectRequestPayloadSchema.extend({
+var LAN_ACCESS_TOKEN_PREFIX2 = "lan1.";
+var lanAccessTokenBodySchema = external_exports.object({
+  v: external_exports.literal(1),
   clientIdentityKey: external_exports.string().min(1).max(4096),
   pairingProof: external_exports.string().min(1).max(4096).optional()
 });
+function decodeLanAccessToken(token) {
+  if (!token.startsWith(LAN_ACCESS_TOKEN_PREFIX2)) throw new Error("missing LAN identity token");
+  const decoded = fromBase64Url(token.slice(LAN_ACCESS_TOKEN_PREFIX2.length));
+  const parsed = lanAccessTokenBodySchema.parse(JSON.parse(new TextDecoder().decode(decoded)));
+  return parsed;
+}
 var LanListener = class {
   constructor(options) {
     this.options = options;
@@ -133225,7 +133244,7 @@ var LanListener = class {
     }
     if (session2.state === "await-connect") {
       if (type !== "connect.request") throw new Error(`expected connect.request, got ${type}`);
-      void this.handleConnectRequest(socket, session2, lanConnectRequestSchema.parse(payload)).catch((error62) => {
+      void this.handleConnectRequest(socket, session2, connectRequestPayloadSchema.parse(payload)).catch((error62) => {
         this.options.logger.warn("lan connect request rejected", {
           remote: session2.remote,
           reason: error62.message
@@ -133239,8 +133258,12 @@ var LanListener = class {
       return;
     }
     if (session2.state === "await-handshake") {
+      if (type === "transport.selected") return;
       if (type !== "secure.handshake") throw new Error(`expected secure.handshake, got ${type}`);
-      this.handleHandshake(socket, session2, secureHandshakePayloadSchema.parse(payload));
+      session2.state = "authorizing";
+      void this.handleHandshake(socket, session2, secureHandshakePayloadSchema.parse(payload)).catch(() => {
+        socket.close(1008, "secure handshake rejected");
+      });
       return;
     }
     if (session2.state === "established") {
@@ -133259,6 +133282,9 @@ var LanListener = class {
     if (!payload.protocols.includes(PROTOCOL_VERSION)) throw new Error("unsupported protocol version");
     if (!payload.capabilities.includes("harness.api.v1")) throw new Error("client does not support the harness API capability");
     session2.clientDeviceId = payload.deviceId;
+    const auth = decodeLanAccessToken(payload.accessToken);
+    session2.peerIdentityKey = auth.clientIdentityKey;
+    session2.pairingProof = auth.pairingProof;
     session2.state = "await-connect";
     this.send(socket, "hello.ack", {
       protocol: PROTOCOL_VERSION,
@@ -133274,52 +133300,41 @@ var LanListener = class {
   async handleConnectRequest(socket, session2, payload) {
     const clientDeviceId = session2.clientDeviceId;
     if (clientDeviceId === void 0) throw new Error("missing client identity");
+    const clientIdentityKey = session2.peerIdentityKey;
+    if (clientIdentityKey === void 0) throw new Error("missing client identity key");
     if (payload.hostDeviceId !== this.options.identity.deviceId) {
       const error62 = new Error("unknown host device id");
-      error62.code = "HOST_NOT_FOUND";
+      error62.code = "DEVICE_NOT_FOUND";
       throw error62;
     }
     if (socket.readyState !== socket.OPEN) return;
+    const authorized = this.options.config.authorizedClient;
+    if (authorized === void 0 || authorized.deviceId !== clientDeviceId || authorized.publicKey !== clientIdentityKey) {
+      const error62 = new Error("peer is not explicitly authorized by LAN configuration");
+      error62.code = "AUTH_REQUIRED";
+      throw error62;
+    }
     const known = this.options.identities.trustedPeer(clientDeviceId);
     if (known !== void 0) {
-      if (known.publicKey !== payload.clientIdentityKey) {
+      if (known.publicKey !== clientIdentityKey) {
         const error62 = new Error("peer identity key changed");
-        error62.code = "IDENTITY_MISMATCH";
+        error62.code = "PEER_IDENTITY_MISMATCH";
         throw error62;
       }
-    } else {
-      const pin = this.options.config.pairingPin;
-      if (pin === void 0 || payload.pairingProof === void 0 || !verifyLanPairingProof(pin, clientDeviceId, payload.clientIdentityKey, payload.pairingProof)) {
-        const error62 = new Error("peer is not trusted and no valid pairing proof was presented");
-        error62.code = "PAIRING_REQUIRED";
-        throw error62;
-      }
-      await this.options.identities.trustPeer({
-        deviceId: clientDeviceId,
-        name: `lan-peer-${shortId(clientDeviceId)}`,
-        platform: "lan",
-        publicKey: payload.clientIdentityKey,
-        membershipId: "lan-only"
-      });
-      this.options.logger.info("lan peer trusted via pairing PIN", {
-        peerDeviceId: shortId(clientDeviceId),
-        remote: session2.remote
-      });
     }
     const connectionId = uuidV7();
     session2.connectionId = connectionId;
-    session2.peerIdentityKey = payload.clientIdentityKey;
     session2.noise = new NoiseIkSession({
       role: "responder",
       localPrivateKey: this.options.identity.privateKey,
       localPublicKey: this.options.identity.publicKey,
-      remotePublicKey: payload.clientIdentityKey,
+      remotePublicKey: clientIdentityKey,
       prologue: createNoisePrologue(connectionId, this.options.identity.deviceId, clientDeviceId)
     });
     session2.state = "await-handshake";
     this.send(socket, "connect.accepted", { connectionId, parallelConnections: false });
   }
-  handleHandshake(socket, session2, payload) {
+  async handleHandshake(socket, session2, payload) {
     const noise = session2.noise;
     const connectionId = session2.connectionId;
     const clientDeviceId = session2.clientDeviceId;
@@ -133328,14 +133343,23 @@ var LanListener = class {
       throw new Error("handshake does not match this connection");
     }
     if (payload.step !== 1) throw new Error(`unexpected handshake step ${payload.step}`);
-    const response = noise.readHandshake(fromBase64Url(payload.data));
+    noise.readHandshake(fromBase64Url(payload.data));
+    const response = noise.writeHandshake();
+    if (!noise.complete) throw new Error("Noise handshake did not complete");
+    const peerKey = session2.peerIdentityKey;
+    if (socket.readyState !== socket.OPEN || this.stopped) throw new Error("connection closed");
+    const existing = this.options.identities.trustedPeer(clientDeviceId);
+    if (existing !== void 0 && existing.publicKey !== peerKey) throw new Error("peer identity key changed");
+    if (existing === void 0) {
+      await this.options.identities.trustPeer({ deviceId: clientDeviceId, name: `lan-peer-${shortId(clientDeviceId)}`, platform: "lan", publicKey: peerKey, membershipId: "lan-only" });
+    }
+    if (socket.readyState !== socket.OPEN || this.stopped) throw new Error("connection closed");
     this.send(socket, "secure.handshake", {
       connectionId,
       targetDeviceId: clientDeviceId,
       step: 2,
       data: Buffer.from(response).toString("base64url")
     });
-    if (!noise.complete) throw new Error("Noise handshake did not complete");
     const channel = new LanPeerChannel({
       connectionId,
       membershipId: "lan-only",
@@ -133343,6 +133367,7 @@ var LanListener = class {
       peerIdentityKey: session2.peerIdentityKey,
       socket,
       noise,
+      limits: { maxControlFrameBytes: 64 * 1024, maxRelayFrameBytes: MAX_RELAY_FRAME_BYTES },
       logger: this.options.logger
     });
     session2.channel = channel;
@@ -133391,7 +133416,7 @@ var LanPeerChannel = class {
   handlers = /* @__PURE__ */ new Set();
   onSocketClose;
   outgoingCounter = 0;
-  inboundCounter = 0;
+  inboundCounter = -1;
   closed = false;
   send(message) {
     return this.sendEncoded(message, encodeMessage(message));
@@ -133406,12 +133431,12 @@ var LanPeerChannel = class {
         const ciphertext = noise.encrypt(fragment);
         this.outgoingCounter += 1;
         if (socket.readyState !== socket.OPEN) throw new Error("peer socket is closed");
-        socket.send(JSON.stringify(createControlFrame("relay", {
+        socket.send(encodeControlFrame(createControlFrame("relay", {
           connectionId: this.security.connectionId,
           targetDeviceId: this.peerDeviceId,
           counter: this.outgoingCounter,
-          ciphertext: Buffer.from(ciphertext).toString("base64url")
-        })));
+          ciphertext: toBase64Url(ciphertext)
+        }), this.options.limits));
       }
     });
   }
@@ -144832,6 +144857,7 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false, p
     }
     return;
   }
+  const initialLanSettings = JSON.stringify(config2.lanOnly ?? null);
   const updateChecker = new PluginUpdateChecker(logger2);
   const pluginUpgrade = new LocalPluginUpgrade(
     updateChecker,
@@ -145020,7 +145046,7 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false, p
       let nextClientRuntime;
       const lanOnlyEnabled = nextConfig.lanOnly?.enabled === true;
       if ((nextConfig.serverUrl !== void 0 || lanOnlyEnabled) && connection !== void 0) {
-        const clientIdentityOrigin = nextConfig.serverUrl ?? "http://dsh-remote.lan";
+        const clientIdentityOrigin = nextConfig.serverUrl ?? "http://localhost";
         const clientIdentities = new IdentityStore({
           directory: serverStorageDirectory(defaultIdentityDirectory, clientIdentityOrigin, "client"),
           role: "client"
@@ -145117,7 +145143,8 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false, p
         if (clientRuntime !== void 0) {
           clientServiceProvided = syncOptionalService("dsHarnessRemoteClient", clientRuntime, clientServiceProvided);
         }
-        if (connection !== void 0) updateChecker.start();
+        updateChecker.stop();
+        if (connection !== void 0 && next.lanOnly?.enabled !== true) updateChecker.start();
         return { client: clientRuntime, host: runtime };
       };
       replacement = operation();
@@ -145180,6 +145207,13 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false, p
         current = resolveConfig(settingsBinding?.get() ?? readConfig());
       } catch {
         runtime?.setRemoteRpcAllowlist?.([], [], false);
+        if (config2.lanOnly?.enabled === true) void runtime?.close().catch(() => void 0);
+        return;
+      }
+      if (JSON.stringify(current.lanOnly ?? null) !== initialLanSettings) {
+        void runtime?.close().catch(() => void 0);
+        void clientRuntime?.close().catch(() => void 0);
+        logger2.warn("LAN settings changed; Remote stopped until plugin restart");
         return;
       }
       liveHostControlEnabled = current.hostControl?.enabled !== false;
@@ -145216,7 +145250,7 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false, p
           }
         })();
         await startup;
-        if (connection !== void 0) updateChecker.start();
+        if (connection !== void 0 && config2.lanOnly?.enabled !== true) updateChecker.start();
       } catch (error62) {
         clientActive = false;
         logger2.error("Remote plugin startup failed", safeStartupError(error62));
