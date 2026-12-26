@@ -22,6 +22,14 @@ function ipv4InLanRange(address: string): boolean {
   return false
 }
 
+export function isAllowedLanPeerAddress(address: string, listenAddress: string): boolean {
+  const remote = address.toLowerCase().replace(/^::ffff:/, '')
+  if (isIP(remote) !== 4 || isIP(listenAddress) !== 4) return false
+  if (listenAddress.startsWith('127.')) return remote.startsWith('127.')
+  if (!listenAddress.startsWith('100.') || !ipv4InLanRange(listenAddress)) return false
+  return remote.startsWith('100.') && ipv4InLanRange(remote)
+}
+
 export function isLanOnlyAddress(address: string): boolean {
   const host = address.trim()
   if (host === '') return false

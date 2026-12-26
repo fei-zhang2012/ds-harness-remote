@@ -89504,6 +89504,13 @@ function ipv4InLanRange(address2) {
   if (a === 100 && b >= 64 && b <= 127) return true;
   return false;
 }
+function isAllowedLanPeerAddress(address2, listenAddress) {
+  const remote = address2.toLowerCase().replace(/^::ffff:/, "");
+  if (isIP(remote) !== 4 || isIP(listenAddress) !== 4) return false;
+  if (listenAddress.startsWith("127.")) return remote.startsWith("127.");
+  if (!listenAddress.startsWith("100.") || !ipv4InLanRange(listenAddress)) return false;
+  return remote.startsWith("100.") && ipv4InLanRange(remote);
+}
 function isLanOnlyAddress(address2) {
   const host = address2.trim();
   if (host === "") return false;
@@ -133099,7 +133106,7 @@ var LanListener = class {
       perMessageDeflate: false
     }));
     this.server = create({ host, port, maxPayload: MAX_SOCKET_PAYLOAD_BYTES });
-    this.server.on("connection", (socket, request2) => this.onConnection(socket, request2));
+    this.server.on("connection", (socket, request2) => this.onConnection(socket, request2, host));
     this.server.on("error", (error62) => {
       this.options.logger.error("lan listener error", { reason: String(error62) });
     });
@@ -133162,13 +133169,13 @@ var LanListener = class {
       }
     }
   }
-  onConnection(socket, request2) {
+  onConnection(socket, request2, listenAddress) {
     if (this.stopped || this.sockets.size >= MAX_LAN_SOCKETS) {
       socket.terminate();
       return;
     }
     const remote = normalizeRemoteAddress(request2.socket.remoteAddress);
-    if (remote === void 0 || !isLanOnlyAddress(remote)) {
+    if (remote === void 0 || !isAllowedLanPeerAddress(remote, listenAddress)) {
       this.options.logger.warn("refusing non-LAN connection to lan-only listener", { remote: request2.socket.remoteAddress });
       socket.terminate();
       return;

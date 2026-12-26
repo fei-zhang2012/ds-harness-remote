@@ -31,7 +31,7 @@ import type { ConnectionController } from './connection-controller.js'
 import type { SafeLogger } from './logging.js'
 import { shortId } from './client-runtime-contract.js'
 import { uuidV7 } from './ids.js'
-import { isLanOnlyAddress, LAN_DEFAULT_PORT, normalizeLanDialHost, resolveLanListenAddress } from './lan-address.js'
+import { isAllowedLanPeerAddress, LAN_DEFAULT_PORT, normalizeLanDialHost, resolveLanListenAddress } from './lan-address.js'
 
 /**
  * LAN-only Host listener.
@@ -107,7 +107,7 @@ export class LanListener {
       perMessageDeflate: false,
     }))
     this.server = create({ host, port, maxPayload: MAX_SOCKET_PAYLOAD_BYTES })
-    this.server.on('connection', (socket, request) => this.onConnection(socket, request))
+    this.server.on('connection', (socket, request) => this.onConnection(socket, request, host))
     this.server.on('error', error => {
       this.options.logger.error('lan listener error', { reason: String(error) })
     })
@@ -167,13 +167,13 @@ export class LanListener {
     }
   }
 
-  private onConnection(socket: WebSocket, request: { socket: { remoteAddress?: string } }): void {
+  private onConnection(socket: WebSocket, request: { socket: { remoteAddress?: string } }, listenAddress: string): void {
     if (this.stopped || this.sockets.size >= MAX_LAN_SOCKETS) {
       socket.terminate()
       return
     }
     const remote = normalizeRemoteAddress(request.socket.remoteAddress)
-    if (remote === undefined || !isLanOnlyAddress(remote)) {
+    if (remote === undefined || !isAllowedLanPeerAddress(remote, listenAddress)) {
       this.options.logger.warn('refusing non-LAN connection to lan-only listener', { remote: request.socket.remoteAddress })
       socket.terminate()
       return

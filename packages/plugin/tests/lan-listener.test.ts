@@ -8,7 +8,7 @@ import { createControlFrame, createRpcRequest, decodeMessage, encodeMessage, typ
 import { ClientSecureTransport } from '../src/client-secure-transport.js'
 import type { ConnectionController } from '../src/connection-controller.js'
 import { IdentityStore } from '../src/identity-store.js'
-import { isLanOnlyAddress, normalizeLanDialHost, resolveLanListenAddress } from '../src/lan-address.js'
+import { isAllowedLanPeerAddress, isLanOnlyAddress, normalizeLanDialHost, resolveLanListenAddress } from '../src/lan-address.js'
 import { LanListener, type LanPeerChannel } from '../src/lan-listener.js'
 import { createLanAdaptiveTransport, lanGatewayBaseUrl } from '../src/lan-client.js'
 import { SafeLogger } from '../src/logging.js'
@@ -259,6 +259,18 @@ describe('LAN listener integration', () => {
 })
 
 describe('LAN addresses', () => {
+  it('limits incoming peers according to the bound address', () => {
+    expect(isAllowedLanPeerAddress('127.0.0.1', '127.0.0.1')).toBe(true)
+    expect(isAllowedLanPeerAddress('::ffff:127.0.0.1', '127.0.0.1')).toBe(true)
+    expect(isAllowedLanPeerAddress('100.64.1.2', '127.0.0.1')).toBe(false)
+    expect(isAllowedLanPeerAddress('100.127.255.255', '100.64.0.1')).toBe(true)
+    expect(isAllowedLanPeerAddress('100.64.0.2', '0.0.0.0')).toBe(false)
+    expect(isAllowedLanPeerAddress('100.64.0.2', '100.128.0.1')).toBe(false)
+    expect(isAllowedLanPeerAddress('::ffff:100.64.1.2', '100.64.0.1')).toBe(true)
+    for (const remote of ['127.0.0.1', '10.0.0.2', '192.168.1.5', '100.128.0.1', '8.8.8.8', 'fd00::1']) {
+      expect(isAllowedLanPeerAddress(remote, '100.64.0.1')).toBe(false)
+    }
+  })
   it('defaults listening to loopback and refuses hostnames and wildcard addresses', () => {
     expect(resolveLanListenAddress(undefined)).toBe('127.0.0.1')
     expect(resolveLanListenAddress('100.64.1.2')).toBe('100.64.1.2')
