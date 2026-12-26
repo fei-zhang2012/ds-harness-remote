@@ -80487,8 +80487,7 @@ var AdaptiveTransport = class extends BaseTransport {
         this.timings.controlReadyMs = Math.round(performance.now() - this.dialStarted);
         this.sendControl("connect.request", {
           hostDeviceId: this.options.targetDeviceId,
-          preferredTransports,
-          ...this.options.connectRequestExtras ?? {}
+          preferredTransports
         });
         return;
       }
