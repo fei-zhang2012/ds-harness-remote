@@ -133195,6 +133195,7 @@ var LanListener = class {
     if (channel !== void 0) {
       session2.channel = void 0;
       channel.teardown();
+      void this.options.connections.closeConnection(channel.security.connectionId, "CONNECTION_CLOSED").catch(() => void 0);
     } else {
       session2.noise?.destroy();
     }
@@ -133381,7 +133382,13 @@ var LanListener = class {
     });
     session2.channel = channel;
     session2.state = "established";
-    void this.options.connections.accept(channel).catch(() => void 0);
+    void this.options.connections.accept(channel).then(() => {
+      if (socket.readyState !== socket.OPEN || this.stopped) {
+        return this.options.connections.closeConnection(connectionId, "CONNECTION_CLOSED");
+      }
+    }).catch(() => {
+      void channel.close("CONNECTION_CLOSED");
+    });
   }
 };
 function randomPingNonce() {

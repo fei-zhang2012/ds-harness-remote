@@ -201,6 +201,7 @@ export class LanListener {
     if (channel !== undefined) {
       session.channel = undefined
       channel.teardown()
+      void this.options.connections.closeConnection(channel.security.connectionId, 'CONNECTION_CLOSED').catch(() => undefined)
     } else {
       // A socket can close after a Noise session is allocated but before a
       // channel takes ownership, including during an async trust write.
@@ -403,7 +404,12 @@ export class LanListener {
     })
     session.channel = channel
     session.state = 'established'
-    void this.options.connections.accept(channel).catch(() => undefined)
+    void this.options.connections.accept(channel).then(() => {
+      // Socket closure can race with queued controller acceptance.
+      if (socket.readyState !== socket.OPEN || this.stopped) {
+        return this.options.connections.closeConnection(connectionId, 'CONNECTION_CLOSED')
+      }
+    }).catch(() => { void channel.close('CONNECTION_CLOSED') })
   }
 }
 

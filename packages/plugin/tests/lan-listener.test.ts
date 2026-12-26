@@ -27,8 +27,9 @@ async function fixture(authorized = true) {
   const client = await clients.loadOrCreate('client')
   const hostPeer = await clients.trustPeer({ deviceId: host.deviceId, name: host.name, platform: 'lan', publicKey: host.publicKey, membershipId: 'lan-only' })
   const captured: LanPeerChannel[] = []
+  const closeConnection = vi.fn(async (_id: string, _code?: string) => true)
   const logger = new SafeLogger({ debug() {}, info() {}, warn() {}, error() {} })
-  const listener = new LanListener({ config: { enabled: true, listenAddress: '127.0.0.1', port: 0, ...(authorized ? { authorizedClient: { deviceId: client.deviceId, publicKey: client.publicKey } } : {}) }, identity: host, identities: hosts, connections: { accept: async (channel: LanPeerChannel) => { captured.push(channel) } } as unknown as ConnectionController, logger })
+  const listener = new LanListener({ config: { enabled: true, listenAddress: '127.0.0.1', port: 0, ...(authorized ? { authorizedClient: { deviceId: client.deviceId, publicKey: client.publicKey } } : {}) }, identity: host, identities: hosts, connections: { accept: async (channel: LanPeerChannel) => { captured.push(channel) }, closeConnection } as unknown as ConnectionController, logger })
   const address = await listener.start()
   cleanup.push(() => listener.stop())
   function transport(options: { target?: string; pin?: string } = {}) {
@@ -47,7 +48,7 @@ async function fixture(authorized = true) {
   async function trustClient(key = client.publicKey) {
     await hosts.trustPeer({ deviceId: client.deviceId, name: client.name, platform: 'lan', publicKey: key, membershipId: 'lan-only' })
   }
-  return { host, client, hostPeer, hosts, captured, transport, trustClient, listener, address }
+  return { host, client, hostPeer, hosts, captured, transport, trustClient, listener, address, closeConnection }
 }
 
 describe('LAN listener integration', () => {
@@ -181,6 +182,18 @@ describe('LAN listener integration', () => {
     await expect(f.transport().connect()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
     expect(f.hosts.trustedPeer(f.client.deviceId)).toBeUndefined()
     expect(f.captured).toHaveLength(0)
+  })
+
+  it('removes the controller connection when a client disconnects', async () => {
+    const f = await fixture()
+    const transport = f.transport()
+    await transport.connect()
+    const secure = new ClientSecureTransport(transport, f.client, f.hostPeer)
+    cleanup.push(() => secure.close())
+    await secure.connect()
+    const id = f.captured[0]!.security.connectionId
+    await secure.close()
+    await vi.waitFor(() => expect(f.closeConnection).toHaveBeenCalledWith(id, 'CONNECTION_CLOSED'))
   })
 
   it('closes an established channel when the listener stops', async () => {
